@@ -32,11 +32,15 @@
     hoveredNode: null,
     // Live GA state
     gaRunning: false,
+    gaRafId: null,
+    gaRunToken: 0,
     gaPopulation: [],
     gaGeneration: 0,
     gaMaxGen: 100,
     gaBestInd: null,
     gaBestCost: Infinity,
+    gaBestRoutes: null,
+    gaUsed2Opt: true,
     // Pan & Zoom
     zoom: 1.0,
     panX: 0,
@@ -65,6 +69,7 @@
   const metricSyncWait = document.getElementById('metricSyncWait');
   const metricSavings = document.getElementById('metricSavings');
   const savingsBox = document.getElementById('savingsBox');
+  const savingsLabel = document.getElementById('savingsLabel');
   const vehicleList = document.getElementById('vehicleList');
   const selectAllVehiclesBtn = document.getElementById('selectAllVehiclesBtn');
   const timelineContainer = document.getElementById('timelineContainer');
@@ -75,6 +80,7 @@
   const maxTimeLabel = document.getElementById('maxTimeLabel');
   const animSpeedSelect = document.getElementById('animSpeedSelect');
   const runLiveGABtn = document.getElementById('runLiveGABtn');
+  const RUN_GA_BTN_HTML = runLiveGABtn.innerHTML;
   const gaProgressText = document.getElementById('gaProgressText');
   const curGenVal = document.getElementById('curGenVal');
   const totGenVal = document.getElementById('totGenVal');
@@ -119,6 +125,117 @@
       }
     }
     return mat;
+  }
+
+  // --- Schedule & Metrics Computation ---
+  function computeRouteSchedule(routeObj) {
+    const nodes = state.instance.nodes;
+    const dm = state.distMatrix;
+    const heavyArrival = {};
+    const heavyDeparture = {};
+    let heavyDist = 0;
+    let t = 0;
+    let last = 0;
+
+    (routeObj.heavy || []).forEach(cid => {
+      const d = dm[last][cid];
+      heavyDist += d;
+      t += d;
+      heavyArrival[cid] = t;
+      t += (nodes[`customer_${cid}`]?.service_time || 0);
+      heavyDeparture[cid] = t;
+      last = cid;
+    });
+    const retDist = dm[last][0];
+    heavyDist += retDist;
+    const heavyFinishTime = t + retDist;
+
+    let lightDist = 0;
+    const sorties = [];
+    (routeObj.light || []).forEach(l => {
+      const departTime = heavyArrival[l.depart] ?? 0;
+      let lt = departTime;
+      let prev = l.depart;
+      let sDist = 0;
+      (l.customers || []).forEach(cid => {
+        const d = dm[prev][cid];
+        sDist += d;
+        lt += d + (nodes[`customer_${cid}`]?.service_time || 0);
+        prev = cid;
+      });
+      const rejoinLeg = dm[prev][l.rejoin];
+      sDist += rejoinLeg;
+      lt += rejoinLeg;
+      lightDist += sDist;
+
+      const truckArr = heavyArrival[l.rejoin] ?? lt;
+      const truckDep = heavyDeparture[l.rejoin] ?? lt;
+      const diffArr = lt - truckArr;
+      const diffDep = lt - truckDep;
+      const syncWait = (lt >= truckArr && lt <= truckDep)
+        ? 0
+        : Math.min(Math.abs(diffArr), Math.abs(diffDep));
+
+      sorties.push({
+        depart: l.depart,
+        rejoin: l.rejoin,
+        customers: l.customers || [],
+        departTime,
+        finishTime: lt,
+        duration: Math.max(0, lt - departTime),
+        rejoinTruckTime: truckArr,
+        syncWait,
+        dist: sDist
+      });
+    });
+
+    const maxFinish = Math.max(
+      heavyFinishTime,
+      ...sorties.map(s => s.finishTime)
+    );
+
+    return {
+      vehicleId: routeObj.vehicleId,
+      heavyDist,
+      lightDist,
+      heavyFinishTime,
+      maxFinish,
+      sorties
+    };
+  }
+
+  function computeSolutionMetrics(routes) {
+    let totalHeavyDist = 0;
+    let totalLightDist = 0;
+    let totalSorties = 0;
+    let totalSyncWait = 0;
+    const schedules = routes.map(r => {
+      const sched = computeRouteSchedule(r);
+      totalHeavyDist += sched.heavyDist;
+      totalLightDist += sched.lightDist;
+      totalSorties += sched.sorties.length;
+      sched.sorties.forEach(s => { totalSyncWait += s.syncWait; });
+      return sched;
+    });
+    return {
+      totalHeavyDist,
+      totalLightDist,
+      totalCombinedDist: totalHeavyDist + totalLightDist,
+      totalSorties,
+      avgSyncWait: totalSorties > 0 ? totalSyncWait / totalSorties : 0,
+      schedules
+    };
+  }
+
+  function stopLiveGA() {
+    state.gaRunToken++;
+    if (state.gaRafId !== null) {
+      cancelAnimationFrame(state.gaRafId);
+      state.gaRafId = null;
+    }
+    state.gaRunning = false;
+    runLiveGABtn.disabled = false;
+    runLiveGABtn.innerHTML = RUN_GA_BTN_HTML;
   }
 
   // --- Benchmark Comparison Helpers ---
@@ -182,6 +299,8 @@
   // --- Initialization ---
   function loadInstance(key) {
     if (!window.VRPMV_DATA || !window.VRPMV_DATA[key]) return;
+    stopLiveGA();
+
     state.currentInstanceKey = key;
     state.instance = window.VRPMV_DATA[key];
     state.distMatrix = computeDistanceMatrix(state.instance.nodes);
@@ -194,9 +313,11 @@
     // Reset GA best for new instance
     state.gaBestCost = Infinity;
     state.gaBestInd = null;
+    state.gaBestRoutes = null;
     state.gaGeneration = 0;
     curGenVal.textContent = '0';
     curBestVal.textContent = '0.0';
+    gaProgressText.style.display = 'none';
 
     const target = getBenchmarkCost();
     benchmarkTargetVal.textContent = target ? target.toFixed(1) : 'N/A';
@@ -219,7 +340,6 @@
       if (sol) {
         canvasTitleText.textContent = sol.name;
         if (solType === 'vrptw') {
-          // Format routes
           state.routes = sol.routes.map((r, i) => ({
             vehicleId: i + 1,
             heavy: r,
@@ -236,32 +356,63 @@
             heavy: r.heavy,
             light: r.light || []
           }));
+          const metrics = computeSolutionMetrics(state.routes);
           metricCost.textContent = sol.cost.toFixed(1);
           metricVehicles.textContent = `${sol.routes.length}`;
-          const droneCount = sol.routes.reduce((acc, r) => acc + (r.light ? r.light.length : 0), 0);
-          metricDrones.textContent = `${droneCount} sorties`;
-          metricSyncWait.textContent = '12.4 min avg';
+          metricDrones.textContent = `${metrics.totalSorties} sorties`;
+          metricSyncWait.textContent = metrics.totalSorties > 0
+            ? `${metrics.avgSyncWait.toFixed(1)} avg`
+            : '0.0';
 
-          // Show savings if Stage 1 cost available
+          // Compare Stage 2 vs Stage 1 accurately
           if (inst.solutions.vrptw) {
             savingsBox.style.display = 'block';
             const c1 = inst.solutions.vrptw.cost;
             const c2 = sol.cost;
-            metricSavings.textContent = `${c2 < c1 ? '-' : '+'}${Math.abs(c2 - c1).toFixed(1)} (${((c1 - c2)/c1 * 100).toFixed(1)}% savings)`;
+            const truckSaved = c1 - metrics.totalHeavyDist;
+            const truckSavedPct = (truckSaved / c1) * 100;
+            if (c2 < c1) {
+              savingsLabel.textContent = 'Efficiency Gain (Truck + Drone vs Pure Truck)';
+              metricSavings.style.color = 'var(--accent-emerald)';
+              metricSavings.textContent = `-${(c1 - c2).toFixed(1)} (${((c1 - c2) / c1 * 100).toFixed(1)}% saved)`;
+            } else {
+              savingsLabel.textContent = 'Truck Distance Saved vs Combined Dist (1:1 Cost)';
+              metricSavings.style.color = 'var(--accent-cyan)';
+              metricSavings.textContent = `-${truckSaved.toFixed(1)} truck (-${truckSavedPct.toFixed(1)}%) | +${(c2 - c1).toFixed(1)} total`;
+            }
+          } else {
+            savingsBox.style.display = 'none';
           }
         }
       } else {
         // Fallback if no precomputed solution
         state.routes = [];
+        metricCost.textContent = '-';
+        metricVehicles.textContent = '-';
+        metricDrones.textContent = '-';
+        metricSyncWait.textContent = '-';
+        savingsBox.style.display = 'none';
         canvasTitleText.textContent = `${inst.name} — Run Live GA`;
       }
     } else {
       // Live GA mode
       ghostOverlayLabel.style.display = 'flex';
       savingsBox.style.display = 'none';
-      if (state.gaBestCost !== Infinity) {
+      canvasTitleText.textContent = `${inst.name} — Live In-Browser GA`;
+
+      if (state.gaBestRoutes && state.gaBestCost !== Infinity) {
+        state.routes = state.gaBestRoutes;
+        metricCost.textContent = state.gaBestCost.toFixed(1);
+        metricVehicles.textContent = `${state.routes.length}`;
+        metricDrones.textContent = '0 (Stage 1 Truck GA)';
+        metricSyncWait.textContent = '0.0';
         updateOptimalityGap(state.gaBestCost);
       } else {
+        state.routes = [];
+        metricCost.textContent = '-';
+        metricVehicles.textContent = '-';
+        metricDrones.textContent = '0 (Stage 1 Truck GA)';
+        metricSyncWait.textContent = '0.0';
         gaComparisonBox.style.display = 'none';
       }
     }
@@ -611,25 +762,48 @@
   // --- Gantt Timeline View ---
   function renderTimelineGantt() {
     timelineContainer.innerHTML = '';
-    state.routes.forEach(r => {
+    if (!state.routes || state.routes.length === 0) {
+      timelineContainer.innerHTML = '<div style="font-size: 0.78rem; color: var(--text-muted); padding: 0.4rem 0;">Run the solver or select a benchmark solution to view vehicle schedules.</div>';
+      return;
+    }
+
+    const metrics = computeSolutionMetrics(state.routes);
+    const maxMakespan = Math.max(1, ...metrics.schedules.map(s => s.maxFinish));
+
+    metrics.schedules.forEach(sched => {
       const track = document.createElement('div');
       track.className = 'vehicle-track';
 
-      const hasDrone = r.light && r.light.length > 0;
-      track.innerHTML = `
-        <div class="track-label">Vehicle ${r.vehicleId}</div>
-        <div class="track-bars">
-          <div class="bar-segment bar-heavy" style="left: 0%; width: ${hasDrone ? '65%' : '100%'}">
-            🚚 Heavy Truck Tour
+      const heavyPct = Math.min(100, Math.max(6, (sched.heavyFinishTime / maxMakespan) * 100));
+      const sortieHtml = sched.sorties.map(s => {
+        const leftPct = Math.min(96, (s.departTime / maxMakespan) * 100);
+        const widthPct = Math.min(100 - leftPct, Math.max(4, (s.duration / maxMakespan) * 100));
+        let waitHtml = '';
+        if (s.syncWait > 0.5) {
+          const waitStart = Math.min(s.finishTime, s.rejoinTruckTime);
+          const wLeft = Math.min(97, (waitStart / maxMakespan) * 100);
+          const wWidth = Math.min(100 - wLeft, Math.max(2.5, (s.syncWait / maxMakespan) * 100));
+          waitHtml = `
+            <div class="bar-segment bar-sync-wait" style="left: ${wLeft.toFixed(1)}%; width: ${wWidth.toFixed(1)}%" title="Sync Wait: ${s.syncWait.toFixed(1)} at Customer ${s.rejoin}">
+              ${wWidth >= 8 ? `Wait ${s.syncWait.toFixed(0)}` : ''}
+            </div>
+          `;
+        }
+        return `
+          <div class="bar-segment bar-light" style="left: ${leftPct.toFixed(1)}%; width: ${widthPct.toFixed(1)}%" title="Drone Sortie: ${s.depart} → [${s.customers.join(', ')}] → ${s.rejoin} (dist ${s.dist.toFixed(1)})">
+            ${widthPct >= 14 ? `🚁 (${s.customers.join(', ')})` : '🚁'}
           </div>
-          ${hasDrone ? `
-            <div class="bar-segment bar-light" style="left: 30%; width: 35%">
-              🚁 Drone Cluster (${r.light[0].customers.join(', ')})
-            </div>
-            <div class="bar-segment bar-sync-wait" style="left: 65%; width: 12%">
-              Sync Wait
-            </div>
-          ` : ''}
+          ${waitHtml}
+        `;
+      }).join('');
+
+      track.innerHTML = `
+        <div class="track-label">Vehicle ${sched.vehicleId}</div>
+        <div class="track-bars">
+          <div class="bar-segment bar-heavy" style="left: 0%; width: ${heavyPct.toFixed(1)}%" title="Heavy Truck Tour: dist ${sched.heavyDist.toFixed(1)}, finish ${sched.heavyFinishTime.toFixed(1)}">
+            🚚 Truck (${sched.heavyDist.toFixed(0)})
+          </div>
+          ${sortieHtml}
         </div>
       `;
       timelineContainer.appendChild(track);
@@ -640,15 +814,22 @@
   function runLiveGA() {
     if (state.gaRunning) return;
     state.gaRunning = true;
+    const runToken = ++state.gaRunToken;
     runLiveGABtn.disabled = true;
     runLiveGABtn.textContent = 'Evolving...';
     gaProgressText.style.display = 'block';
 
-    const popSize = parseInt(document.getElementById('gaPopInput').value) || 100;
-    const maxGen = parseInt(document.getElementById('gaGenInput').value) || 100;
-    const cxPb = parseFloat(document.getElementById('gaCxInput').value) || 0.85;
-    const mutPb = parseFloat(document.getElementById('gaMutInput').value) || 0.15;
+    const parsedPop = parseInt(document.getElementById('gaPopInput').value, 10);
+    const parsedGen = parseInt(document.getElementById('gaGenInput').value, 10);
+    const parsedCx = parseFloat(document.getElementById('gaCxInput').value);
+    const parsedMut = parseFloat(document.getElementById('gaMutInput').value);
+
+    const popSize = Math.max(4, Number.isNaN(parsedPop) ? 100 : parsedPop);
+    const maxGen = Math.max(1, Number.isNaN(parsedGen) ? 100 : parsedGen);
+    const cxPb = Number.isNaN(parsedCx) ? 0.85 : Math.max(0, Math.min(1, parsedCx));
+    const mutPb = Number.isNaN(parsedMut) ? 0.15 : Math.max(0, Math.min(1, parsedMut));
     const use2Opt = document.getElementById('ga2OptCheck').checked;
+    state.gaUsed2Opt = use2Opt;
 
     totGenVal.textContent = maxGen;
     const numCustomers = Object.keys(state.instance.nodes).filter(k => k.startsWith('customer_')).length;
@@ -665,6 +846,8 @@
 
     state.gaGeneration = 0;
     state.gaBestCost = Infinity;
+    state.gaBestInd = null;
+    state.gaBestRoutes = null;
     const target = getBenchmarkCost();
     curTargetVal.textContent = target ? target.toFixed(1) : '-';
     curGapVal.textContent = '-';
@@ -776,37 +959,36 @@
     }
 
     function step() {
+      if (runToken !== state.gaRunToken || !state.gaRunning) return;
+
       // Evaluate
       const evaluated = pop.map(ind => ({ ind, ...evaluateIndividual(ind) }));
       evaluated.sort((a, b) => a.cost - b.cost);
       if (evaluated[0].cost < state.gaBestCost) {
         if (use2Opt) evaluated[0].ind = evaluated[0].routes.flat();
         state.gaBestCost = evaluated[0].cost;
-        state.gaBestInd = evaluated[0].ind;
+        state.gaBestInd = evaluated[0].ind.slice();
 
-        // Apply Stage 2 clustering to the best routes
-        state.routes = evaluated[0].routes.map((sub, i) => {
-          // Greedily find light cluster if subroute has >= 4 customers
-          if (sub.length >= 4) {
-            const lightCusts = sub.slice(1, sub.length - 1).slice(0, 2);
-            const remainingHeavy = sub.filter(c => !lightCusts.includes(c));
-            return {
-              vehicleId: i + 1,
-              heavy: remainingHeavy,
-              light: [{ depart: sub[0], rejoin: sub[sub.length - 1], customers: lightCusts }]
-            };
-          }
-          return { vehicleId: i + 1, heavy: sub, light: [] };
-        });
+        // Keep Stage 1 pure-truck routes so cost, fleet size, and optimality gap are apples-to-apples
+        const bestRoutes = evaluated[0].routes.map((sub, i) => ({
+          vehicleId: i + 1,
+          heavy: sub.slice(),
+          light: []
+        }));
+        state.gaBestRoutes = bestRoutes;
+        state.routes = bestRoutes;
+        state.activeVehicles = new Set(bestRoutes.map(r => r.vehicleId));
 
         metricCost.textContent = state.gaBestCost.toFixed(1);
         metricVehicles.textContent = `${state.routes.length}`;
-        const droneCount = state.routes.reduce((acc, r) => acc + (r.light ? r.light.length : 0), 0);
-        metricDrones.textContent = `${droneCount} sorties`;
+        metricDrones.textContent = '0 (Stage 1 Truck GA)';
+        metricSyncWait.textContent = '0.0';
         updateOptimalityGap(state.gaBestCost);
+        renderVehicleCheckboxes();
         drawCanvas();
       }
 
+      state.gaGeneration++;
       curGenVal.textContent = state.gaGeneration;
       curBestVal.textContent = state.gaBestCost.toFixed(1);
       const bksCost = getBenchmarkCost();
@@ -819,13 +1001,14 @@
       }
 
       // Reproduce
-      const nextPop = [evaluated[0].ind]; // Elite 1
+      const nextPop = [evaluated[0].ind.slice()]; // Elite 1
       const topCount = Math.floor(popSize * 0.1);
-      for (let i = 0; i < topCount; i++) nextPop.push(evaluated[i].ind.slice());
+      for (let i = 1; i < topCount; i++) nextPop.push(evaluated[i].ind.slice());
 
+      const poolSize = Math.max(1, Math.floor(popSize * 0.5));
       while (nextPop.length < popSize) {
-        const p1 = evaluated[Math.floor(Math.random() * (popSize * 0.5))].ind;
-        const p2 = evaluated[Math.floor(Math.random() * (popSize * 0.5))].ind;
+        const p1 = evaluated[Math.floor(Math.random() * poolSize)].ind;
+        const p2 = evaluated[Math.floor(Math.random() * poolSize)].ind;
         let [child1, child2] = Math.random() < cxPb ? pmxCrossover(p1, p2) : [p1.slice(), p2.slice()];
         if (Math.random() < mutPb) child1 = mutateInverse(child1);
         if (Math.random() < mutPb) child2 = mutateInverse(child2);
@@ -834,33 +1017,32 @@
       }
 
       pop = nextPop;
-      state.gaGeneration++;
 
       if (state.gaGeneration < maxGen) {
-        requestAnimationFrame(step);
+        state.gaRafId = requestAnimationFrame(step);
       } else {
+        state.gaRafId = null;
         state.gaRunning = false;
         runLiveGABtn.disabled = false;
-        runLiveGABtn.textContent = 'Run In-Browser GA';
+        runLiveGABtn.innerHTML = RUN_GA_BTN_HTML;
         renderTimelineGantt();
         renderVehicleCheckboxes();
       }
     }
 
-    requestAnimationFrame(step);
+    state.gaRafId = requestAnimationFrame(step);
   }
 
   // --- Event Listeners ---
   instanceSelect.addEventListener('change', (e) => loadInstance(e.target.value));
 
   tabSolutions.addEventListener('click', () => {
+    stopLiveGA();
     tabSolutions.classList.add('active');
     tabLiveGA.classList.remove('active');
     panelSolutions.style.display = 'block';
     panelLiveGA.style.display = 'none';
     state.currentMode = 'solutions';
-    ghostOverlayLabel.style.display = 'none';
-    gaComparisonBox.style.display = 'none';
     applySolutionMode();
   });
 
@@ -870,15 +1052,7 @@
     panelLiveGA.style.display = 'block';
     panelSolutions.style.display = 'none';
     state.currentMode = 'liveGA';
-    ghostOverlayLabel.style.display = 'flex';
-    savingsBox.style.display = 'none';
-    canvasTitleText.textContent = `${state.instance.name} — Live In-Browser GA`;
-    if (state.gaBestCost !== Infinity) {
-      updateOptimalityGap(state.gaBestCost);
-    } else {
-      gaComparisonBox.style.display = 'none';
-    }
-    drawCanvas();
+    applySolutionMode();
   });
 
   stage1Btn.addEventListener('click', () => {
@@ -939,25 +1113,35 @@
     const bks = getBenchmarkSolution();
     const bksCost = getBenchmarkCost();
     const gaCost = state.gaBestCost !== Infinity ? state.gaBestCost : null;
+    const gaRoutes = state.gaBestRoutes || [];
 
     const bksVehicles = bks && bks.routes ? bks.routes.length : '-';
-    const gaVehicles = state.routes && state.routes.length ? state.routes.length : '-';
+    const gaVehicles = gaRoutes.length > 0 ? gaRoutes.length : '-';
 
     const bksDrones = bks && bks.routes ? bks.routes.reduce((acc, r) => acc + (r.light ? r.light.length : 0), 0) : 0;
-    const gaDrones = state.routes && state.routes.length ? state.routes.reduce((acc, r) => acc + (r.light ? r.light.length : 0), 0) : 0;
+    const gaDrones = gaRoutes.reduce((acc, r) => acc + (r.light ? r.light.length : 0), 0);
 
     let costDelta = '-';
     let costGap = '-';
+    let gapColor = 'var(--text-muted)';
     if (bksCost && gaCost) {
       const d = gaCost - bksCost;
       const pct = (d / bksCost) * 100;
       const sign = d > 0 ? '+' : '';
       costDelta = `${sign}${d.toFixed(1)}`;
       costGap = `${sign}${pct.toFixed(1)}%`;
+      if (pct <= 0.5) gapColor = 'var(--accent-emerald)';
+      else if (pct <= 10.0) gapColor = 'var(--accent-cyan)';
+      else if (pct <= 25.0) gapColor = 'var(--accent-amber)';
+      else gapColor = '#fb7185';
     }
 
     const vehDelta = (typeof bksVehicles === 'number' && typeof gaVehicles === 'number')
       ? `${gaVehicles - bksVehicles > 0 ? '+' : ''}${gaVehicles - bksVehicles}`
+      : '-';
+
+    const droneDelta = gaCost
+      ? `${gaDrones - bksDrones > 0 ? '+' : ''}${gaDrones - bksDrones}`
       : '-';
 
     compareTableBody.innerHTML = `
@@ -965,7 +1149,7 @@
         <td><strong>Total Distance (Cost)</strong></td>
         <td><strong style="color: var(--accent-emerald);">${bksCost ? bksCost.toFixed(1) : 'N/A'}</strong></td>
         <td><strong style="color: var(--accent-cyan);">${gaCost ? gaCost.toFixed(1) : 'Run GA First'}</strong></td>
-        <td><span style="font-weight: 600; color: ${bksCost && gaCost && (gaCost - bksCost) / bksCost <= 0.1 ? 'var(--accent-emerald)' : '#fb7185'}">${costGap} (${costDelta})</span></td>
+        <td><span style="font-weight: 600; color: ${gapColor}">${costGap} (${costDelta})</span></td>
       </tr>
       <tr>
         <td><strong>Fleet Size (Trucks)</strong></td>
@@ -976,19 +1160,19 @@
       <tr>
         <td><strong>Drone Sorties</strong></td>
         <td>${bksDrones}</td>
-        <td>${gaDrones}</td>
-        <td>${typeof gaDrones === 'number' && typeof bksDrones === 'number' ? (gaDrones - bksDrones) : '-'}</td>
+        <td>${gaCost ? gaDrones : '-'}</td>
+        <td>${droneDelta}</td>
       </tr>
       <tr>
         <td><strong>Algorithm Paradigm</strong></td>
-        <td>Multi-Stage Heuristic (Precomputed)</td>
+        <td>Stage 1 Precomputed Reference</td>
         <td>In-Browser Single Permutation GA</td>
-        <td>Different Search Spaces</td>
+        <td>Stage 1 Apples-to-Apples</td>
       </tr>
       <tr>
         <td><strong>Local Search</strong></td>
-        <td>Full Route Relocation & 2-Opt</td>
-        <td>${document.getElementById('ga2OptCheck').checked ? 'Active Intra-Route 2-Opt' : 'Disabled (Raw Order)'}</td>
+        <td>Verified Benchmark Tour</td>
+        <td>${state.gaUsed2Opt ? 'Active Intra-Route 2-Opt' : 'Disabled (Raw Order)'}</td>
         <td>-</td>
       </tr>
     `;
@@ -1076,9 +1260,6 @@
         });
 
         if (found) {
-          nodeTooltip.style.display = 'block';
-          nodeTooltip.style.left = `${found.px + 12}px`;
-          nodeTooltip.style.top = `${found.py - 10}px`;
           const isDepot = found.key === 'deport';
           const cid = isDepot ? 'DEPOT (0)' : `Customer ${found.key.replace('customer_', '')}`;
           nodeTooltip.innerHTML = `
@@ -1087,6 +1268,17 @@
             Demand: ${found.node.demand}<br>
             Ready: ${found.node.ready_time} | Due: ${found.node.due_time}
           `;
+          nodeTooltip.style.display = 'block';
+
+          const cardRect = canvas.parentElement.getBoundingClientRect();
+          const tipW = nodeTooltip.offsetWidth || 160;
+          const tipH = nodeTooltip.offsetHeight || 72;
+          const rawLeft = canvas.offsetLeft + found.px + 12;
+          const rawTop = canvas.offsetTop + found.py - 10;
+          const clampedLeft = Math.min(Math.max(8, rawLeft), Math.max(8, cardRect.width - tipW - 8));
+          const clampedTop = Math.min(Math.max(canvas.offsetTop + 8, rawTop), Math.max(8, cardRect.height - tipH - 8));
+          nodeTooltip.style.left = `${clampedLeft}px`;
+          nodeTooltip.style.top = `${clampedTop}px`;
         } else {
           nodeTooltip.style.display = 'none';
         }

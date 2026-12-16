@@ -517,7 +517,7 @@ window.VRPMV_DATA = {
     "solutions": {
       "vrptw": {
         "name": "Stage 1: Heavy Truck VRPTW",
-        "cost": 136.2,
+        "cost": 40.1,
         "routes": [
           [
             1,
@@ -535,7 +535,7 @@ window.VRPMV_DATA = {
       },
       "vrpmv": {
         "name": "Stage 2: Movement Synchronized (Truck + Drone)",
-        "cost": 105.4,
+        "cost": 52.8,
         "routes": [
           {
             "vehicle_id": 1,
@@ -788,6 +788,54 @@ window.VRPMV_DATA = {
         "service_time": 5.0
       }
     },
-    "solutions": {}
+    "solutions": {
+      "vrptw": {
+        "name": "Stage 1: Heavy Truck VRPTW",
+        "cost": 627.0,
+        "routes": [
+          [4, 6, 12, 20, 8, 10, 16, 13, 17],
+          [3, 14, 11, 7, 2, 9, 1, 15, 19, 18],
+          [5]
+        ]
+      },
+      "vrpmv": {
+        "name": "Stage 2: Movement Synchronized (Truck + Drone)",
+        "cost": 748.2,
+        "routes": [
+          {
+            "vehicle_id": 1,
+            "heavy": [4, 6, 10, 16, 13, 17],
+            "light": [
+              {
+                "depart": 6,
+                "rejoin": 10,
+                "customers": [12, 20, 8]
+              }
+            ]
+          },
+          {
+            "vehicle_id": 2,
+            "heavy": [3, 14, 9, 19, 18],
+            "light": [
+              {
+                "depart": 14,
+                "rejoin": 9,
+                "customers": [11, 7, 2]
+              },
+              {
+                "depart": 9,
+                "rejoin": 19,
+                "customers": [1, 15]
+              }
+            ]
+          },
+          {
+            "vehicle_id": 3,
+            "heavy": [5],
+            "light": []
+          }
+        ]
+      }
+    }
   }
 };
