@@ -3,315 +3,211 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Drone Delivery — Truck + Drone Genetic Algorithm — Paul Deng</title>
+  <title>Drone Delivery — VRPMV Solver — Paul Deng</title>
   <link rel="stylesheet" href="style.css">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🚁</text></svg>">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 fill=%22%23111111%22/><circle cx=%2250%22 cy=%2250%22 r=%2222%22 fill=%22%23EA580C%22/></svg>">
 </head>
 <body>
-  <div class="ambient-glow"></div>
-
-  <!-- Header -->
-  <header>
-    <div class="brand">
-      <div class="logo-badge">🚁</div>
-      <div class="title-group">
-        <h1>Drone Delivery: Two-Stage Genetic Algorithm (VRPMV)</h1>
-        <p>Validating GA Accuracy Against Optimal Benchmarks on Small Problems &amp; Scaling to 100-Customer Fleets</p>
+  <div class="page-shell">
+    <!-- Top Header -->
+    <header class="top-bar">
+      <div class="brand-title">
+        DRONE DELIVERY <span class="brand-sep">/</span> <span class="brand-sub">VRPMV SOLVER</span>
       </div>
-    </div>
-    <div class="header-actions">
-      <button class="btn btn-ghost" id="openAboutBtn">
-        <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4M12 8h.01"></path></svg>
-        How It Works
-      </button>
-      <a class="btn btn-ghost" href="https://github.com/paulliwali/py-ga-VRPTW" target="_blank" rel="noopener">
-        <svg width="16" height="16" fill="currentColor" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
-        GitHub
-      </a>
-      <a class="btn btn-primary" href="https://pauldeng.me" target="_blank" rel="noopener">
-        pauldeng.me &rarr;
-      </a>
-    </div>
-  </header>
+      <nav class="top-links">
+        <button class="link-btn" id="openAboutBtn">HOW IT WORKS</button>
+        <a class="link-btn" href="https://github.com/paulliwali/py-ga-VRPTW" target="_blank" rel="noopener">GITHUB</a>
+        <a class="link-btn" href="https://pauldeng.me" target="_blank" rel="noopener">PAULDENG.ME &nearr;</a>
+      </nav>
+    </header>
 
-  <!-- Main Grid -->
-  <main class="app-container">
-    <!-- Sidebar Controls -->
-    <aside class="sidebar">
-      <!-- Track & Dataset Selector -->
-      <div class="card">
-        <div class="card-title">
-          <span>1. Choose Problem Scale</span>
-        </div>
-        <div class="tabs">
-          <button class="tab-btn active" id="trackSmallBtn">Small: GA vs Optimal</button>
-          <button class="tab-btn" id="trackLargeBtn">Large: GA at Scale</button>
-        </div>
-        <p class="track-desc" id="trackDesc">
-          On small problems (10–20 customers), we know the optimal Truck+Drone solution — watch how close the GA gets in real time.
-        </p>
-
-        <div class="dataset-pills" id="datasetPills">
-          <!-- Populated dynamically based on track -->
+    <!-- Inline Control Strip -->
+    <section class="control-strip">
+      <div class="control-left">
+        <div class="track-tabs" role="tablist">
+          <button class="track-tab active" id="trackSmallBtn" role="tab">01 VALIDATE (SMALL)</button>
+          <button class="track-tab" id="trackLargeBtn" role="tab">02 SCALE (LARGE)</button>
         </div>
 
-        <div class="instance-meta" id="instanceMeta">
-          <!-- Populated dynamically -->
+        <span class="v-divider"></span>
+
+        <div class="instance-group" id="datasetPills">
+          <!-- Populated dynamically: P-n10, P-n15, P-n20 OR A-n32, P-n50, P-n100 -->
         </div>
       </div>
 
-      <!-- Live Two-Stage GA Solver Card -->
-      <div class="card">
-        <div class="card-title">
-          <span>2. Live Two-Stage GA Solver</span>
-          <span class="gen-pill" id="genBadge">Gen 0 / 60</span>
+      <div class="control-right">
+        <div class="view-switch" id="viewModeToggle">
+          <button class="view-tab active" id="viewSplitBtn">SPLIT</button>
+          <button class="view-tab" id="viewOverlayBtn">OVERLAY</button>
         </div>
 
-        <div class="form-group" style="display: flex; gap: 0.5rem;">
-          <button class="btn btn-success" id="runLiveGABtn" style="flex: 1; justify-content: center;">
-            <svg width="15" height="15" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
-            Run Live GA
-          </button>
-          <button class="btn btn-danger" id="stopGABtn" style="display: none; padding: 0.5rem 0.75rem;">
-            Stop
-          </button>
-        </div>
+        <button class="btn-solid" id="runLiveGABtn">RUN GA</button>
+        <button class="btn-outline btn-stop" id="stopGABtn" style="display: none;">STOP</button>
+        <button class="btn-outline" id="toggleParamsBtn" aria-expanded="false">PARAMS &#9662;</button>
+      </div>
+    </section>
 
-        <div class="form-group" style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
-          <div>
-            <label class="form-label" for="gaGenInput">Generations</label>
-            <input type="number" id="gaGenInput" class="form-input" value="60" min="10" max="500">
-          </div>
-          <div>
-            <label class="form-label" for="gaPopInput">Population</label>
-            <input type="number" id="gaPopInput" class="form-input" value="80" min="20" max="300">
-          </div>
-        </div>
-        <div class="form-group" style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
-          <div>
-            <label class="form-label" for="gaCxInput">Crossover (cxPb)</label>
-            <input type="number" id="gaCxInput" class="form-input" value="0.85" step="0.05" min="0" max="1">
-          </div>
-          <div>
-            <label class="form-label" for="gaMutInput">Mutation (mutPb)</label>
-            <input type="number" id="gaMutInput" class="form-input" value="0.20" step="0.05" min="0" max="1">
-          </div>
-        </div>
-        <div class="form-group">
-          <label style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.8rem; cursor: pointer; color: var(--text-main);">
-            <input type="checkbox" id="ga2OptCheck" checked style="accent-color: var(--accent-cyan);">
-            Memetic 2-Opt + Exact Drone DP
-          </label>
-        </div>
+    <!-- Collapsible Parameters Drawer (hidden by default) -->
+    <section class="params-drawer" id="paramsDrawer" style="display: none;">
+      <div class="params-row">
+        <label class="param-field">
+          <span>GENERATIONS</span>
+          <input type="number" id="gaGenInput" value="60" min="10" max="500">
+        </label>
+        <label class="param-field">
+          <span>POPULATION</span>
+          <input type="number" id="gaPopInput" value="80" min="20" max="300">
+        </label>
+        <label class="param-field">
+          <span>CROSSOVER</span>
+          <input type="number" id="gaCxInput" value="0.85" step="0.05" min="0" max="1">
+        </label>
+        <label class="param-field">
+          <span>MUTATION</span>
+          <input type="number" id="gaMutInput" value="0.20" step="0.05" min="0" max="1">
+        </label>
+        <label class="param-check">
+          <input type="checkbox" id="ga2OptCheck" checked>
+          <span>2-OPT + EXACT DRONE DP</span>
+        </label>
+      </div>
+      <div class="params-note">
+        COST MODEL: TRUCK 1.0/MI (1&times; SPEED, 2&times; SERVICE) &middot; DRONE 0.20/MI (2&times; SPEED, 1&times; SERVICE) &middot; SYNC WAIT 0.10/T
+      </div>
+    </section>
 
-        <div class="cost-model-chip">
-          <strong>Cost Model:</strong> Truck <code>1.0/mi</code> &bull; Drone <code>0.20/mi</code> (2&times; speed) &bull; Sync Wait <code>0.10/t</code>
+    <!-- Clean Typographic Readout Strip (4 Key Numbers Max) -->
+    <section class="readout-strip">
+      <!-- Small Validation Readout -->
+      <div class="readout-metrics" id="smallReadout">
+        <div class="metric-item">
+          <span class="m-label">GA</span>
+          <span class="m-val" id="scoreGABest">&mdash;</span>
+        </div>
+        <span class="m-sep"></span>
+        <div class="metric-item">
+          <span class="m-label">OPTIMAL</span>
+          <span class="m-val" id="scoreOptimal">&mdash;</span>
+        </div>
+        <span class="m-sep"></span>
+        <div class="metric-item">
+          <span class="m-label">GAP</span>
+          <span class="m-val" id="scoreGapPct">&mdash;</span>
+        </div>
+        <span class="m-sep"></span>
+        <div class="metric-item">
+          <span class="m-label">DRONE SAVINGS</span>
+          <span class="m-val m-accent" id="scoreSmallSavings">&mdash;</span>
         </div>
       </div>
 
-      <!-- Active Fleet Filter -->
-      <div class="card">
-        <div class="card-title">
-          <span>Active Fleet</span>
-          <button class="btn btn-ghost" id="selectAllVehiclesBtn" style="padding: 0.2rem 0.5rem; font-size: 0.7rem;">Toggle All</button>
+      <!-- Large Scale Readout -->
+      <div class="readout-metrics" id="largeReadout" style="display: none;">
+        <div class="metric-item">
+          <span class="m-label">TRUCK+DRONE</span>
+          <span class="m-val" id="scoreLargeVRPMV">&mdash;</span>
         </div>
-        <div class="vehicle-list" id="vehicleList">
-          <!-- Dynamically populated -->
+        <span class="m-sep"></span>
+        <div class="metric-item">
+          <span class="m-label">TRUCK-ONLY</span>
+          <span class="m-val m-muted" id="scoreLargeTruck">&mdash;</span>
         </div>
-      </div>
-    </aside>
-
-    <!-- Main Visualization & Analytics Area -->
-    <section class="workspace">
-      <!-- HERO SCOREBOARD STRIP -->
-      <div class="card scoreboard-card" id="scoreboardCard">
-        <!-- Small Mode: GA vs Optimal Truck+Drone Benchmark -->
-        <div id="smallScoreboard">
-          <div class="scoreboard-header">
-            <div class="scoreboard-title-group">
-              <span class="mode-tag tag-validation">GA vs Optimal Benchmark</span>
-              <span class="scoreboard-subtitle" id="smallScoreSubtitle">Comparing Live Two-Stage GA directly against the optimal Truck+Drone solution</span>
-            </div>
-            <span class="gap-badge" id="heroGapBadge">Ready</span>
-          </div>
-
-          <div class="scoreboard-grid">
-            <div class="score-tile">
-              <div class="score-label">Optimal Benchmark (Truck+Drone)</div>
-              <div class="score-val text-emerald" id="scoreOptimal">-</div>
-              <div class="score-sub" id="scoreOptimalSub">Verified Target</div>
-            </div>
-            <div class="score-tile">
-              <div class="score-label">Live GA Best (Truck+Drone)</div>
-              <div class="score-val text-cyan" id="scoreGABest">-</div>
-              <div class="score-sub" id="scoreGABestSub">Evolving...</div>
-            </div>
-            <div class="score-tile score-tile-highlight">
-              <div class="score-label">Distance to Optimal (Gap)</div>
-              <div class="score-val" id="scoreGapPct">-</div>
-              <div class="score-sub" id="scoreGapDelta">-</div>
-            </div>
-            <div class="score-tile">
-              <div class="score-label">Drone Savings vs Truck-Only</div>
-              <div class="score-val text-emerald" id="scoreSmallSavings">-</div>
-              <div class="score-sub" id="scoreSmallSorties">-</div>
-            </div>
-          </div>
-
-          <!-- Linear Proximity Gauge: 0% Optimal <-> +30% -->
-          <div class="proximity-meter">
-            <div class="proximity-labels">
-              <span><strong>0%</strong> (Exact Optimal Match)</span>
-              <span id="proximityStatusText" style="color: var(--text-main); font-weight: 600;">Waiting to evolve...</span>
-              <span>+30%+ Gap</span>
-            </div>
-            <div class="proximity-track">
-              <div class="proximity-zones">
-                <div class="zone-optimal" style="width: 10%;"></div>
-                <div class="zone-good" style="width: 23%;"></div>
-                <div class="zone-moderate" style="width: 34%;"></div>
-                <div class="zone-poor" style="width: 33%;"></div>
-              </div>
-              <div class="proximity-marker" id="proximityMarker" style="left: 100%; display: none;">
-                <span class="marker-dot"></span>
-              </div>
-            </div>
-          </div>
+        <span class="m-sep"></span>
+        <div class="metric-item">
+          <span class="m-label">SAVINGS</span>
+          <span class="m-val m-accent" id="scoreLargeSavings">&mdash;</span>
         </div>
-
-        <!-- Large Mode: GA Scalability Showcase -->
-        <div id="largeScoreboard" style="display: none;">
-          <div class="scoreboard-header">
-            <div class="scoreboard-title-group">
-              <span class="mode-tag tag-scale">Large-Scale GA Showcase</span>
-              <span class="scoreboard-subtitle" id="largeScoreSubtitle">Exact MIP solvers become intractable here — Two-Stage GA solves Truck+Drone routing live</span>
-            </div>
-            <span class="gap-badge good" id="largeStatusBadge">Ready</span>
-          </div>
-
-          <div class="scoreboard-grid">
-            <div class="score-tile">
-              <div class="score-label">Stage 1: Pure Truck Cost</div>
-              <div class="score-val text-muted-bright" id="scoreLargeTruck">-</div>
-              <div class="score-sub">Baseline without drones</div>
-            </div>
-            <div class="score-tile">
-              <div class="score-label">Stage 2: Truck + Drone Cost</div>
-              <div class="score-val text-cyan" id="scoreLargeVRPMV">-</div>
-              <div class="score-sub" id="scoreLargeBreakdown">-</div>
-            </div>
-            <div class="score-tile score-tile-highlight">
-              <div class="score-label">Drone Efficiency Gain</div>
-              <div class="score-val text-emerald" id="scoreLargeSavings">-</div>
-              <div class="score-sub" id="scoreLargeSavingsDelta">-</div>
-            </div>
-            <div class="score-tile">
-              <div class="score-label">Coordinated Fleet &amp; Speed</div>
-              <div class="score-val text-amber" id="scoreLargeFleet">-</div>
-              <div class="score-sub" id="scoreLargeTime">-</div>
-            </div>
-          </div>
+        <span class="m-sep"></span>
+        <div class="metric-item">
+          <span class="m-label">FLEET</span>
+          <span class="m-val" id="scoreLargeFleet">&mdash;</span>
         </div>
       </div>
 
-      <!-- INTERACTIVE ROUTE CANVAS -->
-      <div class="canvas-card">
-        <div class="canvas-header">
-          <div class="canvas-title">
-            <span id="canvasTitleText">Side-by-Side Comparison: Live GA vs Optimal Benchmark</span>
-          </div>
-          <div class="canvas-header-right">
-            <!-- View switcher (shown on small benchmark problems) -->
-            <div class="view-toggle" id="viewModeToggle">
-              <button class="view-btn active" data-view="split" id="viewSplitBtn">Side-by-Side</button>
-              <button class="view-btn" data-view="overlay" id="viewOverlayBtn">Overlay Diff</button>
-            </div>
-            <div class="legend">
-              <div class="legend-item"><span class="line-solid"></span> Truck</div>
-              <div class="legend-item"><span class="line-dashed"></span> Drone</div>
-              <div class="legend-item"><span class="dot-rendezvous"></span> Rendezvous</div>
-              <div class="legend-item" id="ghostLegendItem" style="display: none;"><span class="line-ghost"></span> Optimal</div>
-            </div>
-          </div>
+      <div class="readout-status" id="readoutStatus">GEN 0 / 60</div>
+    </section>
+
+    <!-- Main Technical Plotting Canvas -->
+    <section class="plot-frame">
+      <canvas id="routeCanvas"></canvas>
+      <div id="nodeTooltip"></div>
+
+      <!-- Docked Minimal Footer Bar -->
+      <div class="plot-footer">
+        <div class="playback-group">
+          <button class="btn-micro" id="playBtn">PLAY</button>
+          <button class="btn-micro" id="resetAnimBtn">RESET</button>
+          <input type="range" class="hairline-slider" id="timeSlider" min="0" max="100" value="0">
+          <span class="mono-tiny" id="timeLabel">0%</span>
+          <select id="animSpeedSelect" class="speed-select">
+            <option value="1">1&times;</option>
+            <option value="2" selected>2&times;</option>
+            <option value="5">5&times;</option>
+          </select>
         </div>
 
-        <canvas id="routeCanvas"></canvas>
-        <div id="nodeTooltip"></div>
-
-        <!-- Animation Controls Bar -->
-        <div class="canvas-controls-bar">
-          <div class="anim-controls">
-            <button class="btn btn-primary" id="playBtn" style="padding: 0.35rem 0.75rem; font-size: 0.8rem;">
-              <svg width="13" height="13" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg> Play
-            </button>
-            <button class="btn btn-ghost" id="resetAnimBtn" style="padding: 0.35rem 0.65rem; font-size: 0.8rem;">Reset</button>
-          </div>
-          <div class="progress-container">
-            <span style="font-size: 0.72rem; color: var(--text-muted); font-family: var(--font-mono);" id="timeLabel">0%</span>
-            <input type="range" class="progress-bar" id="timeSlider" min="0" max="100" value="0">
-            <span style="font-size: 0.72rem; color: var(--text-muted); font-family: var(--font-mono);">100%</span>
-          </div>
-          <div class="anim-controls">
-            <select id="animSpeedSelect" class="form-select" style="padding: 0.25rem 0.45rem; font-size: 0.75rem; width: 76px;">
-              <option value="1">1x</option>
-              <option value="2" selected>2x</option>
-              <option value="5">5x</option>
-            </select>
-          </div>
+        <div class="fleet-filter" id="vehicleFilterBar">
+          <!-- Minimal inline truck toggles populated dynamically -->
         </div>
-      </div>
 
-      <!-- LIVE CONVERGENCE CHART -->
-      <div class="card convergence-card">
-        <div class="card-title" style="margin-bottom: 0.5rem;">
-          <span id="convergenceTitle">Live Convergence: GA Truck+Drone Cost vs Optimal Benchmark</span>
-          <div class="conv-legend" id="convLegend">
-            <span class="conv-leg-item"><span class="conv-swatch swatch-cyan"></span> Live GA (Truck+Drone)</span>
-            <span class="conv-leg-item" id="convLegOptimal"><span class="conv-swatch swatch-emerald-dash"></span> Optimal Benchmark</span>
-            <span class="conv-leg-item"><span class="conv-swatch swatch-slate-dash"></span> Pure-Truck Cost</span>
-          </div>
-        </div>
-        <canvas id="convergenceCanvas"></canvas>
-      </div>
-
-      <!-- SYNCHRONIZED GANTT TIMELINE -->
-      <div class="card timeline-card">
-        <div class="card-title" style="margin-bottom: 0.5rem;">
-          <span>Temporal Movement Synchronization (Gantt Schedule)</span>
-          <span style="font-size: 0.72rem; font-weight: normal; color: var(--text-muted);">
-            Blue: Heavy Truck &bull; Green: Drone Sorties &bull; Amber: Sync Wait
-          </span>
-        </div>
-        <div class="timeline-container" id="timelineContainer">
-          <!-- Dynamically populated -->
+        <div class="legend-inline">
+          <span class="leg-entry"><span class="sw-truck"></span>TRUCK</span>
+          <span class="leg-entry"><span class="sw-drone"></span>DRONE</span>
+          <span class="leg-entry"><span class="sw-depot"></span>DEPOT</span>
+          <span class="leg-entry" id="ghostLegendItem" style="display: none;"><span class="sw-ghost"></span>OPTIMAL</span>
         </div>
       </div>
     </section>
-  </main>
 
-  <!-- About Modal -->
-  <div class="modal-overlay" id="aboutModal">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h2>How the Two-Stage Truck + Drone GA Works</h2>
-        <button class="close-btn" id="closeAboutBtn">&times;</button>
+    <!-- Razor-Thin Convergence Chart -->
+    <section class="convergence-section">
+      <div class="section-header">
+        <span class="section-label" id="convergenceTitle">CONVERGENCE (GENERATIONS)</span>
+        <div class="conv-legend">
+          <span class="leg-entry"><span class="sw-truck"></span>GA OBJECTIVE</span>
+          <span class="leg-entry" id="convLegOptimal"><span class="sw-drone"></span>OPTIMAL</span>
+          <span class="leg-entry"><span class="sw-ghost"></span>TRUCK-ONLY</span>
+        </div>
       </div>
-      <div class="modal-body">
+      <div class="conv-frame">
+        <canvas id="convergenceCanvas"></canvas>
+      </div>
+    </section>
+
+    <!-- Collapsed Schedule Toggle -->
+    <section class="schedule-section">
+      <button class="schedule-toggle" id="toggleScheduleBtn" aria-expanded="false">
+        <span>SYNCHRONIZATION SCHEDULE (GANTT)</span>
+        <span id="scheduleArrow">&#9662;</span>
+      </button>
+      <div class="schedule-body" id="scheduleBody" style="display: none;">
+        <div class="timeline-container" id="timelineContainer"></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Minimal Modal: How It Works -->
+  <div class="modal-overlay" id="aboutModal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2>TWO-STAGE TRUCK + DRONE GENETIC ALGORITHM (VRPMV)</h2>
+        <button class="modal-close" id="closeAboutBtn">&times;</button>
+      </div>
+      <div class="modal-copy">
         <p>
-          In the <strong>Vehicle Routing Problem with Movement Synchronization (VRPMV)</strong>, each heavy delivery truck carries a fast, lightweight drone. Instead of visiting every stop alone, the truck launches the drone at a customer node, lets it serve a nearby cluster in parallel, and meets it downstream at a rendezvous node.
+          In the <strong>Vehicle Routing Problem with Movement Synchronization (VRPMV)</strong>, heavy delivery trucks launch drones at customer stops to serve nearby clusters in parallel, then rendezvous downstream.
         </p>
         <ul>
-          <li><strong>Why Small Problems Matter (Validation):</strong> On 10–20 customer instances, exact solvers can find the true Truck+Drone optimum. Comparing our Live GA side-by-side and on the convergence curve proves the GA reliably converges within 0–3% of optimal in under a second.</li>
-          <li><strong>Why Large Problems Matter (Scalability):</strong> Exact Mixed-Integer Programming (MIP) formulations explode combinatorially past ~20–25 customers. Our Two-Stage GA scales smoothly to 31, 50, and 100+ customers live in the browser.</li>
-          <li><strong>Stage 1 (Macro Routing GA):</strong> Evolves customer permutations with Partially Matched Crossover (PMX), inverse mutation, elitism, and 2-opt local refinement to form capacity-feasible truck tours.</li>
-          <li><strong>Stage 2 (Exact Drone Sortie DP):</strong> For each truck route, an exact dynamic programming pass partitions interior stops into optimal non-overlapping drone sorties within drone payload and flight range constraints, accounting for rendezvous synchronization wait times.</li>
-          <li><strong>Unified Cost Model:</strong> Truck travel = <code>1.0/mi</code> (speed <code>1&times;</code>, <code>2&times;</code> unloading time), Drone travel = <code>0.20/mi</code> (speed <code>2&times;</code>, <code>1&times;</code> drop-off time), Truck sync wait = <code>0.10/t</code>.</li>
+          <li><strong>01 Validate (Small, 10&ndash;20 stops):</strong> Small enough to verify against optimal Truck+Drone benchmarks. The Live GA converges within 0&ndash;2% of optimal in under a second.</li>
+          <li><strong>02 Scale (Large, 31&ndash;100 stops):</strong> Exact MIP solvers become intractable past ~25 customers. The same Two-Stage GA coordinates multi-truck + drone fleets live in the browser.</li>
+          <li><strong>Stage 1 (Routing GA):</strong> Evolves customer permutations via Partially Matched Crossover (PMX), inverse mutation, elitism, and 2-opt refinement.</li>
+          <li><strong>Stage 2 (Exact Drone DP):</strong> Partitions each truck route into optimal payload- and range-feasible drone sorties accounting for rendezvous sync wait.</li>
         </ul>
       </div>
     </div>
   </div>
 
-  <!-- Load Data and Scripts -->
   <script src="data/instances.js"></script>
   <script src="app.js"></script>
 </body>

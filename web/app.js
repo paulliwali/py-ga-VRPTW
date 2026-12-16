@@ -1,34 +1,43 @@
-// Drone Delivery — Two-Stage Genetic Algorithm (VRPMV) Visualizer & Live Solver
-// Built for pauldeng.me / py-ga-VRPMV
+// Drone Delivery — Two-Stage Genetic Algorithm (VRPMV) Solver
+// Swiss Engineering / Monochrome Lab Interface for pauldeng.me
 
 (function () {
   'use strict';
 
-  // --- Unified VRPMV Cost Model (matches Python benchmark generator) ---
+  // --- Unified VRPMV Cost Model ---
   const TRUCK_COST = 1.0;
   const DRONE_COST = 0.20;
   const DRONE_SPEED = 2.0;
   const HEAVY_SVC = 2.0;
   const SYNC_WAIT_COST = 0.10;
 
-  const VEHICLE_COLORS = [
-    '#38bdf8', // sky blue
-    '#818cf8', // indigo
-    '#f472b6', // pink
-    '#fb923c', // orange
-    '#a78bfa', // purple
-    '#34d399', // emerald
-    '#facc15', // yellow
-    '#2dd4bf', // teal
+  // Restrained Swiss architectural inks for heavy trucks (drones always International Orange)
+  const TRUCK_INKS = [
+    '#111111', // primary stark black
+    '#2563eb', // technical cobalt
+    '#0f766e', // deep slate-teal
+    '#475569', // architectural slate
+    '#6d28d9', // deep indigo
+    '#334155', // charcoal
   ];
+  const DRONE_ACCENT = '#ea580c'; // International Orange
 
-  // --- App State ---
+  const SHORT_NAMES = {
+    'P-n10-k2': 'P-n10',
+    'P-n15-0': 'P-n15',
+    'P-n20-0': 'P-n20',
+    'A-n32-k5': 'A-n32',
+    'P-n50-0': 'P-n50',
+    'P-n100-0': 'P-n100',
+  };
+
+  // --- State ---
   const state = {
-    currentTrack: 'small',       // 'small' | 'large'
+    currentTrack: 'small',
     currentInstanceKey: 'P-n10-k2',
     instance: null,
     distMatrix: null,
-    viewMode: 'split',           // 'split' (Side-by-Side on small) | 'overlay'
+    viewMode: 'split', // 'split' | 'overlay'
     // GA state
     gaRunning: false,
     gaRafId: null,
@@ -40,7 +49,7 @@
     gaBestCost: Infinity,
     gaBestTruckOnlyCost: Infinity,
     gaBestRoutes: [],
-    gaHistory: [],               // [{ gen, vrpmv, truckOnly }]
+    gaHistory: [],
     // Display & animation
     activeVehicles: new Set(),
     isAnimating: false,
@@ -59,72 +68,56 @@
   // --- DOM Elements ---
   const trackSmallBtn = document.getElementById('trackSmallBtn');
   const trackLargeBtn = document.getElementById('trackLargeBtn');
-  const trackDesc = document.getElementById('trackDesc');
   const datasetPills = document.getElementById('datasetPills');
-  const instanceMeta = document.getElementById('instanceMeta');
 
-  const genBadge = document.getElementById('genBadge');
+  const viewModeToggle = document.getElementById('viewModeToggle');
+  const viewSplitBtn = document.getElementById('viewSplitBtn');
+  const viewOverlayBtn = document.getElementById('viewOverlayBtn');
   const runLiveGABtn = document.getElementById('runLiveGABtn');
-  const RUN_GA_BTN_HTML = runLiveGABtn.innerHTML;
   const stopGABtn = document.getElementById('stopGABtn');
+  const toggleParamsBtn = document.getElementById('toggleParamsBtn');
+  const paramsDrawer = document.getElementById('paramsDrawer');
+
   const gaGenInput = document.getElementById('gaGenInput');
   const gaPopInput = document.getElementById('gaPopInput');
   const gaCxInput = document.getElementById('gaCxInput');
   const gaMutInput = document.getElementById('gaMutInput');
   const ga2OptCheck = document.getElementById('ga2OptCheck');
 
-  const vehicleList = document.getElementById('vehicleList');
-  const selectAllVehiclesBtn = document.getElementById('selectAllVehiclesBtn');
-
-  // Scoreboard
-  const smallScoreboard = document.getElementById('smallScoreboard');
-  const largeScoreboard = document.getElementById('largeScoreboard');
-  const smallScoreSubtitle = document.getElementById('smallScoreSubtitle');
-  const largeScoreSubtitle = document.getElementById('largeScoreSubtitle');
-  const heroGapBadge = document.getElementById('heroGapBadge');
-  const scoreOptimal = document.getElementById('scoreOptimal');
-  const scoreOptimalSub = document.getElementById('scoreOptimalSub');
+  // Readout Strip
+  const smallReadout = document.getElementById('smallReadout');
+  const largeReadout = document.getElementById('largeReadout');
   const scoreGABest = document.getElementById('scoreGABest');
-  const scoreGABestSub = document.getElementById('scoreGABestSub');
+  const scoreOptimal = document.getElementById('scoreOptimal');
   const scoreGapPct = document.getElementById('scoreGapPct');
-  const scoreGapDelta = document.getElementById('scoreGapDelta');
   const scoreSmallSavings = document.getElementById('scoreSmallSavings');
-  const scoreSmallSorties = document.getElementById('scoreSmallSorties');
-  const proximityStatusText = document.getElementById('proximityStatusText');
-  const proximityMarker = document.getElementById('proximityMarker');
-
-  const largeStatusBadge = document.getElementById('largeStatusBadge');
-  const scoreLargeTruck = document.getElementById('scoreLargeTruck');
   const scoreLargeVRPMV = document.getElementById('scoreLargeVRPMV');
-  const scoreLargeBreakdown = document.getElementById('scoreLargeBreakdown');
+  const scoreLargeTruck = document.getElementById('scoreLargeTruck');
   const scoreLargeSavings = document.getElementById('scoreLargeSavings');
-  const scoreLargeSavingsDelta = document.getElementById('scoreLargeSavingsDelta');
   const scoreLargeFleet = document.getElementById('scoreLargeFleet');
-  const scoreLargeTime = document.getElementById('scoreLargeTime');
+  const readoutStatus = document.getElementById('readoutStatus');
 
-  // Canvas & Controls
-  const canvasTitleText = document.getElementById('canvasTitleText');
-  const viewModeToggle = document.getElementById('viewModeToggle');
-  const viewSplitBtn = document.getElementById('viewSplitBtn');
-  const viewOverlayBtn = document.getElementById('viewOverlayBtn');
-  const ghostLegendItem = document.getElementById('ghostLegendItem');
+  // Plot & Controls
   const canvas = document.getElementById('routeCanvas');
   const ctx = canvas.getContext('2d');
   const nodeTooltip = document.getElementById('nodeTooltip');
-
   const playBtn = document.getElementById('playBtn');
   const resetAnimBtn = document.getElementById('resetAnimBtn');
   const timeSlider = document.getElementById('timeSlider');
   const timeLabel = document.getElementById('timeLabel');
   const animSpeedSelect = document.getElementById('animSpeedSelect');
+  const vehicleFilterBar = document.getElementById('vehicleFilterBar');
+  const ghostLegendItem = document.getElementById('ghostLegendItem');
 
   // Convergence Chart
-  const convergenceTitle = document.getElementById('convergenceTitle');
   const convLegOptimal = document.getElementById('convLegOptimal');
   const convCanvas = document.getElementById('convergenceCanvas');
   const convCtx = convCanvas.getContext('2d');
 
-  // Gantt
+  // Schedule Toggle
+  const toggleScheduleBtn = document.getElementById('toggleScheduleBtn');
+  const scheduleBody = document.getElementById('scheduleBody');
+  const scheduleArrow = document.getElementById('scheduleArrow');
   const timelineContainer = document.getElementById('timelineContainer');
 
   // Modal
@@ -132,7 +125,7 @@
   const openAboutBtn = document.getElementById('openAboutBtn');
   const closeAboutBtn = document.getElementById('closeAboutBtn');
 
-  // --- Math & Distance Matrix ---
+  // --- Distance Matrix ---
   function computeDistanceMatrix(nodes) {
     const keys = ['deport'];
     let idx = 1;
@@ -152,7 +145,7 @@
     return mat;
   }
 
-  // --- Exact Stage-2 Drone Sortie DP (Partitions a truck subroute into optimal truck + drone sorties) ---
+  // --- Exact Stage-2 Drone Sortie DP ---
   function optimizeDroneSortiesDP(sub, inst, dm) {
     const n = sub.length;
     if (n === 0) {
@@ -189,15 +182,13 @@
     const INF = 1e18;
     const dpCost = new Float64Array(n).fill(INF);
     const dpParent = new Int32Array(n).fill(-1);
-    const dpIsSortie = new Uint8Array(n); // 1 if edge parent->i uses a drone sortie
-
+    const dpIsSortie = new Uint8Array(n);
     dpCost[0] = TRUCK_COST * dm[0][sub[0]];
 
     for (let i = 0; i < n - 1; i++) {
       const base = dpCost[i];
       if (base >= INF) continue;
 
-      // Option A: direct truck leg i -> i+1
       const cDir = base + TRUCK_COST * dm[sub[i]][sub[i + 1]];
       if (cDir < dpCost[i + 1]) {
         dpCost[i + 1] = cDir;
@@ -205,7 +196,6 @@
         dpIsSortie[i + 1] = 0;
       }
 
-      // Option B: drone sortie departing i, serving i+1..j-1, rejoining j
       let dLoad = 0;
       let dDistIn = 0;
       let dSvc = 0;
@@ -268,7 +258,7 @@
     return { heavy, light: sorties, cost: totalCost, truckOnlyCost, heavyDist, lightDist, wait };
   }
 
-  // --- Schedule & Metrics Computation ---
+  // --- Schedule Computation (for optional Gantt) ---
   function computeRouteSchedule(routeObj) {
     const nodes = state.instance.nodes;
     const dm = state.distMatrix;
@@ -309,7 +299,6 @@
       lt += rejoinLeg / DRONE_SPEED;
       lightDist += sDist;
 
-      const truckArr = heavyArrival[l.rejoin] ?? lt;
       const truckDep = heavyDeparture[l.rejoin] ?? lt;
       const syncWait = lt > truckDep ? (lt - truckDep) : 0;
 
@@ -338,51 +327,25 @@
   }
 
   function computeSolutionMetrics(routes) {
-    let totalHeavyDist = 0;
-    let totalLightDist = 0;
     let totalSorties = 0;
-    let totalDroneCusts = 0;
-    let totalWait = 0;
     const schedules = routes.map(r => {
-      const sched = computeRouteSchedule(r);
-      totalHeavyDist += sched.heavyDist;
-      totalLightDist += sched.lightDist;
-      totalSorties += sched.sorties.length;
-      sched.sorties.forEach(s => {
-        totalDroneCusts += s.customers.length;
-        totalWait += s.syncWait;
-      });
-      return sched;
+      const s = computeRouteSchedule(r);
+      totalSorties += s.sorties.length;
+      return s;
     });
-    return {
-      totalHeavyDist,
-      totalLightDist,
-      totalSorties,
-      totalDroneCusts,
-      totalWait,
-      schedules
-    };
+    return { totalSorties, schedules };
   }
 
-  // --- Track & Dataset Rendering ---
+  // --- Track & Instance Controls ---
   function renderDatasetPills() {
     datasetPills.innerHTML = '';
     const entries = Object.values(window.VRPMV_DATA || {}).filter(d => d.tier === state.currentTrack);
     entries.forEach(inst => {
-      const nCust = Object.keys(inst.nodes).filter(k => k.startsWith('customer_')).length;
       const btn = document.createElement('button');
-      btn.className = `dataset-pill ${inst.name === state.currentInstanceKey ? 'active' : ''}`;
+      btn.className = `inst-btn ${inst.name === state.currentInstanceKey ? 'active' : ''}`;
       btn.dataset.key = inst.name;
-      const tagText = inst.benchmark
-        ? `Opt: ${inst.benchmark.cost.toFixed(1)}`
-        : `${nCust} nodes`;
-      btn.innerHTML = `
-        <div>
-          <div class="dataset-pill-name">${inst.name}</div>
-          <div class="dataset-pill-meta">${nCust} customers &bull; Cap ${inst.vehicle_capacity} &bull; Drone Cap ${inst.light_vehicle_capacity}</div>
-        </div>
-        <span class="dataset-pill-tag ${inst.tier === 'large' ? 'scale' : ''}">${tagText}</span>
-      `;
+      btn.textContent = SHORT_NAMES[inst.name] || inst.name;
+      btn.title = inst.label;
       btn.addEventListener('click', () => loadInstance(inst.name, true));
       datasetPills.appendChild(btn);
     });
@@ -393,16 +356,8 @@
     trackSmallBtn.classList.toggle('active', track === 'small');
     trackLargeBtn.classList.toggle('active', track === 'large');
 
-    if (track === 'small') {
-      trackDesc.textContent = 'On small problems (10–20 customers), we know the optimal Truck+Drone solution — watch how close our Two-Stage GA gets in real time.';
-    } else {
-      trackDesc.textContent = 'Past ~25 customers, exact MIP solvers become intractable. Watch the same Two-Stage GA scale to 31–100 customers live in your browser.';
-    }
-
-    const firstInTrack = Object.values(window.VRPMV_DATA || {}).find(d => d.tier === track);
-    if (firstInTrack) {
-      loadInstance(firstInTrack.name, autoRun);
-    }
+    const first = Object.values(window.VRPMV_DATA || {}).find(d => d.tier === track);
+    if (first) loadInstance(first.name, autoRun);
   }
 
   function stopLiveGA() {
@@ -413,7 +368,7 @@
     }
     state.gaRunning = false;
     runLiveGABtn.disabled = false;
-    runLiveGABtn.innerHTML = RUN_GA_BTN_HTML;
+    runLiveGABtn.textContent = 'RUN GA';
     stopGABtn.style.display = 'none';
   }
 
@@ -428,16 +383,13 @@
     state.instance = inst;
     state.distMatrix = computeDistanceMatrix(inst.nodes);
 
-    // Sync track tabs
     trackSmallBtn.classList.toggle('active', inst.tier === 'small');
     trackLargeBtn.classList.toggle('active', inst.tier === 'large');
     renderDatasetPills();
 
-    // Update default GA params for this problem size
     gaPopInput.value = inst.default_pop || 80;
     gaGenInput.value = inst.default_gen || 60;
 
-    // Reset pan/zoom & GA state
     state.zoom = 1.0;
     state.panX = 0;
     state.panY = 0;
@@ -450,18 +402,9 @@
     state.gaElapsedMs = 0;
     state.activeVehicles = new Set();
 
-    const nCust = Object.keys(inst.nodes).filter(k => k.startsWith('customer_')).length;
-    instanceMeta.innerHTML = `
-      <strong>${inst.name}:</strong> ${inst.subtitle}<br>
-      <span style="font-family: var(--font-mono); color: var(--text-main);">
-        ${nCust} customers &bull; Truck Cap ${inst.vehicle_capacity} &bull; Drone Cap ${inst.light_vehicle_capacity}, Range ${inst.light_vehicle_range}
-      </span>
-    `;
-
-    // Configure UI for Small Validation vs Large Scalability mode
     const hasBenchmark = !!inst.benchmark;
-    smallScoreboard.style.display = hasBenchmark ? 'block' : 'none';
-    largeScoreboard.style.display = hasBenchmark ? 'none' : 'block';
+    smallReadout.style.display = hasBenchmark ? 'flex' : 'none';
+    largeReadout.style.display = hasBenchmark ? 'none' : 'flex';
     viewModeToggle.style.display = hasBenchmark ? 'inline-flex' : 'none';
     convLegOptimal.style.display = hasBenchmark ? 'inline-flex' : 'none';
 
@@ -470,168 +413,85 @@
       viewSplitBtn.classList.add('active');
       viewOverlayBtn.classList.remove('active');
       ghostLegendItem.style.display = 'none';
-      canvasTitleText.textContent = `${inst.name} — Side-by-Side: Live GA vs Optimal Benchmark`;
-      convergenceTitle.textContent = `Live Convergence: GA Truck+Drone Cost vs Optimal Benchmark (${inst.benchmark.cost.toFixed(1)})`;
-
-      const b = inst.benchmark;
-      const bSorties = b.routes.reduce((a, r) => a + (r.light ? r.light.length : 0), 0);
-      smallScoreSubtitle.textContent = `Validating Live Two-Stage GA against verified ${inst.name} Truck+Drone optimum`;
-      scoreOptimal.textContent = b.cost.toFixed(1);
-      scoreOptimalSub.textContent = `${b.routes.length} truck${b.routes.length > 1 ? 's' : ''} • ${bSorties} drone sorties`;
-      scoreGABest.textContent = '-';
-      scoreGABestSub.textContent = 'Starting...';
-      scoreGapPct.textContent = '-';
-      scoreGapPct.className = 'score-val';
-      scoreGapDelta.textContent = '-';
-      scoreSmallSavings.textContent = '-';
-      scoreSmallSorties.textContent = '-';
-      heroGapBadge.className = 'gap-badge';
-      heroGapBadge.textContent = 'Ready';
-      proximityMarker.style.display = 'none';
-      proximityStatusText.textContent = 'Waiting to evolve...';
+      scoreOptimal.textContent = inst.benchmark.cost.toFixed(1);
+      scoreGABest.textContent = '—';
+      scoreGapPct.textContent = '—';
+      scoreGapPct.className = 'm-val';
+      scoreSmallSavings.textContent = '—';
     } else {
       state.viewMode = 'overlay';
       ghostLegendItem.style.display = 'none';
-      canvasTitleText.textContent = `${inst.name} — Live Large-Scale Truck + Drone GA`;
-      convergenceTitle.textContent = `Live Convergence: Stage 1 Pure-Truck vs Stage 2 Truck+Drone Cost`;
-      largeScoreSubtitle.textContent = `${nCust} customers — exact MIP solvers time out here; Two-Stage GA coordinates trucks + drones live`;
-      largeStatusBadge.className = 'gap-badge good';
-      largeStatusBadge.textContent = 'Ready';
-      scoreLargeTruck.textContent = '-';
-      scoreLargeVRPMV.textContent = '-';
-      scoreLargeBreakdown.textContent = '-';
-      scoreLargeSavings.textContent = '-';
-      scoreLargeSavingsDelta.textContent = '-';
-      scoreLargeFleet.textContent = '-';
-      scoreLargeTime.textContent = '-';
+      scoreLargeVRPMV.textContent = '—';
+      scoreLargeTruck.textContent = '—';
+      scoreLargeSavings.textContent = '—';
+      scoreLargeFleet.textContent = '—';
     }
 
-    genBadge.textContent = `Gen 0 / ${state.gaMaxGen}`;
-    renderVehicleCheckboxes();
+    readoutStatus.textContent = `GEN 0 / ${state.gaMaxGen}`;
+    renderVehicleChips();
     renderTimelineGantt();
     drawCanvas();
     drawConvergenceChart();
 
-    if (autoRun) {
-      runLiveGA();
-    }
+    if (autoRun) runLiveGA();
   }
 
-  // --- Update Scoreboard ---
-  function updateScoreboard(isComplete = false) {
+  // --- Update Readout Strip (Strictly 4 Clean Numbers) ---
+  function updateReadout(isComplete = false) {
     const inst = state.instance;
     if (!inst || state.gaBestCost === Infinity) return;
 
-    const metrics = computeSolutionMetrics(state.gaBestRoutes);
     const vrpmv = state.gaBestCost;
     const truckOnly = state.gaBestTruckOnlyCost;
-    const saved = truckOnly - vrpmv;
-    const savedPct = truckOnly > 0 ? (saved / truckOnly) * 100 : 0;
+    const savedPct = truckOnly > 0 ? ((truckOnly - vrpmv) / truckOnly) * 100 : 0;
     const elapsedSec = (state.gaElapsedMs / 1000).toFixed(2);
+    const totalSorties = state.gaBestRoutes.reduce((a, r) => a + (r.light ? r.light.length : 0), 0);
 
     if (inst.benchmark) {
       const target = inst.benchmark.cost;
-      const delta = vrpmv - target;
-      const gapPct = (delta / target) * 100;
-      const sign = delta > 0.05 ? '+' : (delta < -0.05 ? '' : '+');
-      const displayGap = Math.abs(gapPct) < 0.05 ? '0.0' : gapPct.toFixed(1);
-      const displayDelta = Math.abs(delta) < 0.05 ? '0.0' : delta.toFixed(1);
+      const gapPct = ((vrpmv - target) / target) * 100;
+      const sign = gapPct >= 0.05 ? '+' : (gapPct <= -0.05 ? '' : '+');
+      const gapStr = Math.abs(gapPct) < 0.05 ? '0.0' : gapPct.toFixed(1);
 
       scoreGABest.textContent = vrpmv.toFixed(1);
-      scoreGABestSub.textContent = `${state.gaBestRoutes.length} truck${state.gaBestRoutes.length > 1 ? 's' : ''} • ${metrics.totalSorties} sorties (${elapsedSec}s)`;
-      scoreGapPct.textContent = `${sign}${displayGap}%`;
-      scoreGapDelta.textContent = `(${sign}${displayDelta} vs ${target.toFixed(1)})`;
-
-      scoreSmallSavings.textContent = `-${savedPct.toFixed(1)}%`;
-      scoreSmallSorties.textContent = `${metrics.totalDroneCusts} stops by drone (Truck-only: ${truckOnly.toFixed(1)})`;
-
-      // Classify proximity
-      let tierClass = 'poor';
-      let badgeText = 'Converging...';
-      let colorClass = 'text-rose';
-      let statusMsg = `${sign}${displayGap}% above optimal — still searching...`;
-
-      if (gapPct <= 0.5) {
-        tierClass = 'optimal';
-        badgeText = '★ Matches Optimal';
-        colorClass = 'text-emerald';
-        statusMsg = `Matched optimal Truck+Drone benchmark within ${Math.abs(gapPct).toFixed(1)}%!`;
-      } else if (gapPct <= 3.0) {
-        tierClass = 'optimal';
-        badgeText = 'Near-Optimal (<3%)';
-        colorClass = 'text-emerald';
-        statusMsg = `Within +${gapPct.toFixed(1)}% of exact optimal in ${elapsedSec}s!`;
-      } else if (gapPct <= 10.0) {
-        tierClass = 'good';
-        badgeText = 'Very Close (<10%)';
-        colorClass = 'text-cyan';
-        statusMsg = `+${gapPct.toFixed(1)}% from optimal (+${delta.toFixed(1)} cost)`;
-      } else if (gapPct <= 20.0) {
-        tierClass = 'moderate';
-        badgeText = 'Moderate Gap';
-        colorClass = 'text-amber';
-        statusMsg = `+${gapPct.toFixed(1)}% from optimal — try higher Gen/Pop`;
-      } else {
-        tierClass = 'poor';
-        badgeText = isComplete ? 'High Gap' : 'Evolving...';
-        colorClass = 'text-rose';
-      }
-
-      scoreGapPct.className = `score-val ${colorClass}`;
-      heroGapBadge.className = `gap-badge ${tierClass}`;
-      heroGapBadge.textContent = badgeText;
-      proximityStatusText.textContent = statusMsg;
-
-      // Position marker along 0% -> 30% track
-      const clampedGap = Math.max(0, Math.min(30, gapPct));
-      const markerPct = (clampedGap / 30) * 100;
-      proximityMarker.style.display = 'block';
-      proximityMarker.style.left = `${markerPct.toFixed(1)}%`;
+      scoreOptimal.textContent = target.toFixed(1);
+      scoreGapPct.textContent = `${sign}${gapStr}%`;
+      scoreGapPct.className = `m-val ${gapPct <= 1.0 ? 'm-ok' : (gapPct <= 10.0 ? '' : 'm-accent')}`;
+      scoreSmallSavings.textContent = `-${Math.round(savedPct)}%`;
     } else {
-      // Large Scalability Showcase
-      scoreLargeTruck.textContent = truckOnly.toFixed(1);
       scoreLargeVRPMV.textContent = vrpmv.toFixed(1);
-      scoreLargeBreakdown.textContent = `Truck ${metrics.totalHeavyDist.toFixed(0)} + Drone ${metrics.totalLightDist.toFixed(0)} mi`;
-      scoreLargeSavings.textContent = `-${savedPct.toFixed(1)}%`;
-      scoreLargeSavingsDelta.textContent = `Saved ${saved.toFixed(1)} vs pure truck`;
-      scoreLargeFleet.textContent = `${state.gaBestRoutes.length} 🚚 • ${metrics.totalSorties} 🚁`;
-      scoreLargeTime.textContent = `${metrics.totalDroneCusts} drone stops • ${elapsedSec}s`;
-
-      largeStatusBadge.className = isComplete ? 'gap-badge optimal' : 'gap-badge good';
-      largeStatusBadge.textContent = isComplete ? `Solved in ${elapsedSec}s` : `Evolving (${elapsedSec}s)`;
+      scoreLargeTruck.textContent = truckOnly.toFixed(1);
+      scoreLargeSavings.textContent = `-${Math.round(savedPct)}%`;
+      scoreLargeFleet.textContent = `${state.gaBestRoutes.length}T · ${totalSorties}D`;
     }
+
+    readoutStatus.textContent = isComplete
+      ? `GEN ${state.gaGeneration} · ${elapsedSec}S`
+      : `GEN ${state.gaGeneration} / ${state.gaMaxGen} · ${elapsedSec}S`;
   }
 
-  // --- Vehicle Filters ---
-  function renderVehicleCheckboxes() {
-    vehicleList.innerHTML = '';
-    if (!state.gaBestRoutes || state.gaBestRoutes.length === 0) {
-      vehicleList.innerHTML = '<div style="font-size: 0.74rem; color: var(--text-muted);">Click "Run Live GA" to generate fleet routes.</div>';
-      return;
-    }
+  // --- Inline Minimal Vehicle Chips (only shown for multi-truck fleets) ---
+  function renderVehicleChips() {
+    vehicleFilterBar.innerHTML = '';
+    if (!state.gaBestRoutes || state.gaBestRoutes.length <= 1) return;
+
     state.gaBestRoutes.forEach(r => {
       const vid = r.vehicleId;
-      const color = VEHICLE_COLORS[(vid - 1) % VEHICLE_COLORS.length];
-      const item = document.createElement('label');
-      item.className = 'vehicle-item';
-      const nSorties = r.light ? r.light.length : 0;
-      item.innerHTML = `
-        <div class="vehicle-tag">
-          <span class="color-dot" style="background: ${color}"></span>
-          <span>Vehicle ${vid} ${nSorties > 0 ? `(+${nSorties} 🚁)` : ''}</span>
-        </div>
-        <input type="checkbox" data-vid="${vid}" ${state.activeVehicles.has(vid) ? 'checked' : ''}>
-      `;
-      item.querySelector('input').addEventListener('change', (e) => {
-        if (e.target.checked) state.activeVehicles.add(vid);
-        else state.activeVehicles.delete(vid);
+      const color = TRUCK_INKS[(vid - 1) % TRUCK_INKS.length];
+      const chip = document.createElement('button');
+      chip.className = `veh-chip ${state.activeVehicles.has(vid) ? '' : 'off'}`;
+      chip.innerHTML = `<span class="veh-dot" style="background:${color}"></span>T${vid}`;
+      chip.addEventListener('click', () => {
+        if (state.activeVehicles.has(vid)) state.activeVehicles.delete(vid);
+        else state.activeVehicles.add(vid);
+        renderVehicleChips();
         drawCanvas();
       });
-      vehicleList.appendChild(item);
+      vehicleFilterBar.appendChild(chip);
     });
   }
 
-  // --- Canvas Rendering & Side-by-Side Projection ---
+  // --- Canvas Sizing & Coordinate Projection ---
   function resizeAllCanvases() {
     const dpr = window.devicePixelRatio || 1;
 
@@ -661,9 +521,9 @@
   }
 
   function projectIntoRegion(x, y, box, region) {
-    const padX = 36;
+    const padX = 40;
     const padTop = 44;
-    const padBottom = 64; // leave space for bottom animation controls bar
+    const padBottom = 32;
     const availW = Math.max(40, region.w - padX * 2);
     const availH = Math.max(40, region.h - padTop - padBottom);
     const scale = Math.min(availW / box.width, availH / box.height) * state.zoom;
@@ -689,30 +549,33 @@
     return [{ id: 'single', x: 0, y: 0, w, h }];
   }
 
+  // --- Draw Swiss Technical Routes ---
   function drawRoutesInRegion(routes, nodes, box, region, options = {}) {
     const { isGhost = false, filterActive = false } = options;
-    const showLabels = Object.keys(nodes).length <= 45;
+    const nNodes = Object.keys(nodes).length;
+    const showLabels = nNodes <= 45;
+    const multiTruck = (routes || []).length > 1;
 
     ctx.save();
     ctx.beginPath();
     ctx.rect(region.x, region.y, region.w, region.h);
     ctx.clip();
 
-    // Draw routes
     (routes || []).forEach((routeObj, rIdx) => {
       const vid = routeObj.vehicleId || routeObj.vehicle_id || (rIdx + 1);
       if (filterActive && !state.activeVehicles.has(vid)) return;
-      const color = isGhost
-        ? 'rgba(148, 163, 184, 0.42)'
-        : VEHICLE_COLORS[(vid - 1) % VEHICLE_COLORS.length];
 
-      // Heavy Truck Route
+      const truckColor = isGhost
+        ? '#d4d4d4'
+        : (multiTruck ? TRUCK_INKS[(vid - 1) % TRUCK_INKS.length] : '#111111');
+
+      // Heavy Truck Route (crisp solid ink)
       const heavyPath = [0, ...(routeObj.heavy || []), 0];
       ctx.save();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = isGhost ? 2.2 : 2.6;
-      ctx.lineJoin = 'round';
-      if (isGhost) ctx.setLineDash([6, 6]);
+      ctx.strokeStyle = truckColor;
+      ctx.lineWidth = isGhost ? 1.8 : 1.9;
+      ctx.lineJoin = 'miter';
+      if (isGhost) ctx.setLineDash([5, 5]);
       ctx.beginPath();
       heavyPath.forEach((cid, idx) => {
         const node = cid === 0 ? nodes.deport : nodes[`customer_${cid}`];
@@ -724,18 +587,14 @@
       ctx.stroke();
       ctx.restore();
 
-      // Light Drone Sub-Routes
+      // Light Drone Sub-Routes (International Orange dashed)
       if (routeObj.light && routeObj.light.length > 0) {
         routeObj.light.forEach(l => {
           const lPath = [l.depart, ...(l.customers || []), l.rejoin];
           ctx.save();
-          ctx.strokeStyle = isGhost ? 'rgba(52, 211, 153, 0.35)' : '#10b981';
-          ctx.lineWidth = isGhost ? 1.8 : 2.3;
+          ctx.strokeStyle = isGhost ? 'rgba(234, 88, 12, 0.25)' : DRONE_ACCENT;
+          ctx.lineWidth = isGhost ? 1.4 : 1.7;
           ctx.setLineDash([5, 4]);
-          if (!isGhost) {
-            ctx.shadowColor = 'rgba(16, 185, 129, 0.7)';
-            ctx.shadowBlur = 6;
-          }
           ctx.beginPath();
           lPath.forEach((cid, idx) => {
             const node = cid === 0 ? nodes.deport : nodes[`customer_${cid}`];
@@ -747,17 +606,17 @@
           ctx.stroke();
           ctx.restore();
 
-          // Rendezvous rings (launch & rejoin)
+          // Rendezvous rings (crisp orange outer ring)
           if (!isGhost) {
             [l.depart, l.rejoin].forEach(cid => {
               const node = cid === 0 ? nodes.deport : nodes[`customer_${cid}`];
               if (!node) return;
               const { px, py } = projectIntoRegion(node.coordinates.x, node.coordinates.y, box, region);
               ctx.save();
-              ctx.strokeStyle = '#f59e0b';
-              ctx.lineWidth = 1.8;
+              ctx.strokeStyle = DRONE_ACCENT;
+              ctx.lineWidth = 1.3;
               ctx.beginPath();
-              ctx.arc(px, py, showLabels ? 9.5 : 6.5, 0, Math.PI * 2);
+              ctx.arc(px, py, showLabels ? 8.5 : 5.5, 0, Math.PI * 2);
               ctx.stroke();
               ctx.restore();
             });
@@ -771,14 +630,13 @@
       return;
     }
 
-    // Collect drone-served customer IDs for styling
     const droneCustSet = new Set();
     (routes || []).forEach(r => {
       (r.light || []).forEach(l => (l.customers || []).forEach(c => droneCustSet.add(c)));
     });
 
-    // Draw Nodes
-    const nodeRadius = showLabels ? 5.5 : 3.5;
+    // Draw Nodes (hollow crisp technical circles + solid black square depot)
+    const rNode = showLabels ? 4.5 : 2.8;
     Object.entries(nodes).forEach(([key, n]) => {
       const isDepot = key === 'deport';
       const cid = isDepot ? 0 : parseInt(key.replace('customer_', ''), 10);
@@ -786,41 +644,32 @@
 
       if (isDepot) {
         ctx.save();
-        ctx.fillStyle = '#facc15';
-        ctx.shadowColor = '#facc15';
-        ctx.shadowBlur = 10;
-        ctx.beginPath();
-        ctx.moveTo(px, py - 8);
-        ctx.lineTo(px + 8, py);
-        ctx.lineTo(px, py + 8);
-        ctx.lineTo(px - 8, py);
-        ctx.closePath();
-        ctx.fill();
-        ctx.shadowBlur = 0;
-        ctx.fillStyle = '#fef08a';
-        ctx.font = 'bold 10px -apple-system, sans-serif';
-        ctx.fillText('DEPOT', px + 10, py + 3);
+        ctx.fillStyle = '#111111';
+        ctx.fillRect(px - 5.5, py - 5.5, 11, 11);
+        ctx.fillStyle = '#111111';
+        ctx.font = '700 9px "JetBrains Mono", ui-monospace, monospace';
+        ctx.fillText('DEPOT (0)', px + 9, py + 3);
         ctx.restore();
       } else {
         ctx.save();
         const isDrone = droneCustSet.has(cid);
-        ctx.fillStyle = isDrone ? '#064e3b' : '#1e293b';
-        ctx.strokeStyle = isDrone ? '#34d399' : '#64748b';
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = isDrone ? DRONE_ACCENT : '#111111';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.arc(px, py, nodeRadius, 0, Math.PI * 2);
+        ctx.arc(px, py, rNode, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
         if (showLabels) {
-          ctx.fillStyle = '#cbd5e1';
-          ctx.font = '9px ui-monospace, monospace';
+          ctx.fillStyle = isDrone ? '#9a3412' : '#525252';
+          ctx.font = '500 9px "JetBrains Mono", ui-monospace, monospace';
           ctx.fillText(cid, px + 7, py + 3);
         }
         ctx.restore();
       }
     });
 
-    // Draw Animated Vehicles
+    // Draw Animated Markers (crisp geometric squares/triangles — no emojis!)
     if (routes && routes.length > 0 && state.animProgress > 0) {
       routes.forEach((r, rIdx) => {
         const vid = r.vehicleId || r.vehicle_id || (rIdx + 1);
@@ -830,14 +679,11 @@
         if (posH) {
           const { px, py } = projectIntoRegion(posH.x, posH.y, box, region);
           ctx.save();
-          ctx.fillStyle = '#38bdf8';
-          ctx.shadowColor = '#38bdf8';
-          ctx.shadowBlur = 10;
-          ctx.beginPath();
-          ctx.arc(px, py, 6, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.font = '12px sans-serif';
-          ctx.fillText('🚚', px - 7, py - 9);
+          ctx.fillStyle = '#111111';
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.5;
+          ctx.fillRect(px - 5, py - 5, 10, 10);
+          ctx.strokeRect(px - 5, py - 5, 10, 10);
           ctx.restore();
         }
         (r.light || []).forEach(l => {
@@ -846,41 +692,19 @@
           if (posL) {
             const { px, py } = projectIntoRegion(posL.x, posL.y, box, region);
             ctx.save();
-            ctx.fillStyle = '#10b981';
-            ctx.shadowColor = '#10b981';
-            ctx.shadowBlur = 10;
+            ctx.fillStyle = DRONE_ACCENT;
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1.5;
             ctx.beginPath();
-            ctx.arc(px, py, 5, 0, Math.PI * 2);
+            ctx.arc(px, py, 4.5, 0, Math.PI * 2);
             ctx.fill();
-            ctx.font = '11px sans-serif';
-            ctx.fillText('🚁', px - 7, py - 8);
+            ctx.stroke();
             ctx.restore();
           }
         });
       });
     }
 
-    ctx.restore();
-  }
-
-  function drawCornerBadge(x, y, text, accentColor) {
-    ctx.save();
-    ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-    const padX = 10;
-    const textW = ctx.measureText(text).width;
-    const pillW = textW + padX * 2;
-    const pillH = 24;
-
-    ctx.fillStyle = 'rgba(10, 14, 23, 0.84)';
-    ctx.strokeStyle = accentColor;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(x, y, pillW, pillH, 6);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = accentColor;
-    ctx.fillText(text, x + padX, y + 15.5);
     ctx.restore();
   }
 
@@ -894,61 +718,63 @@
     const nodes = state.instance.nodes;
     const box = getBoundingBox(nodes);
 
-    // Subtle background dot grid
+    // Subtle 40px architectural grid
     ctx.save();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
-    const gridSize = 36 * state.zoom;
-    const startX = ((state.panX % gridSize) + gridSize) % gridSize;
-    const startY = ((state.panY % gridSize) + gridSize) % gridSize;
-    for (let x = startX; x < w; x += gridSize) {
-      for (let y = startY; y < h; y += gridSize) {
-        ctx.fillRect(x, y, 1.5, 1.5);
-      }
+    ctx.strokeStyle = '#f5f5f5';
+    ctx.lineWidth = 1;
+    const grid = 40 * state.zoom;
+    const ox = ((state.panX % grid) + grid) % grid;
+    const oy = ((state.panY % grid) + grid) % grid;
+    ctx.beginPath();
+    for (let x = ox; x < w; x += grid) {
+      ctx.moveTo(Math.round(x) + 0.5, 0);
+      ctx.lineTo(Math.round(x) + 0.5, h);
     }
+    for (let y = oy; y < h; y += grid) {
+      ctx.moveTo(0, Math.round(y) + 0.5);
+      ctx.lineTo(w, Math.round(y) + 0.5);
+    }
+    ctx.stroke();
     ctx.restore();
 
     const regions = getActiveRegions(w, h);
     if (regions.length === 2) {
-      // Side-by-Side Mode (Small Validation Problems)
-      const leftReg = regions[0];
-      const rightReg = regions[1];
+      const [leftReg, rightReg] = regions;
 
-      // Draw Live GA on Left
       drawRoutesInRegion(state.gaBestRoutes, nodes, box, leftReg, { isGhost: false, filterActive: true });
-      const gaText = state.gaBestCost < Infinity
-        ? `LIVE GA  •  Cost ${state.gaBestCost.toFixed(1)} (${((state.gaBestCost - state.instance.benchmark.cost) / state.instance.benchmark.cost * 100) >= 0 ? '+' : ''}${((state.gaBestCost - state.instance.benchmark.cost) / state.instance.benchmark.cost * 100).toFixed(1)}%)`
-        : 'LIVE GA  •  Waiting...';
-      drawCornerBadge(leftReg.x + 12, 12, gaText, '#38bdf8');
-
-      // Draw Optimal Benchmark on Right
       drawRoutesInRegion(state.instance.benchmark.routes, nodes, box, rightReg, { isGhost: false, filterActive: false });
-      const optText = `OPTIMAL BENCHMARK  •  Cost ${state.instance.benchmark.cost.toFixed(1)}`;
-      drawCornerBadge(rightReg.x + 12, 12, optText, '#34d399');
 
-      // Center Divider Line
+      // Crisp 1px vertical split hairline
       ctx.save();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = '#e5e5e5';
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(w / 2, 0);
-      ctx.lineTo(w / 2, h);
+      ctx.moveTo(Math.round(w / 2) + 0.5, 0);
+      ctx.lineTo(Math.round(w / 2) + 0.5, h);
       ctx.stroke();
+
+      // Minimal Swiss corner captions
+      ctx.font = '700 10px "JetBrains Mono", ui-monospace, monospace';
+      ctx.fillStyle = '#111111';
+      ctx.fillText('LIVE GA', 14, 22);
+      ctx.fillStyle = '#525252';
+      ctx.fillText('OPTIMAL BENCHMARK', Math.round(w / 2) + 14, 22);
       ctx.restore();
     } else {
-      // Single Full-Width Mode (Overlay Diff on Small OR Scalability Showcase on Large)
       const reg = regions[0];
       if (state.instance.benchmark && state.viewMode === 'overlay') {
         drawRoutesInRegion(state.instance.benchmark.routes, nodes, box, reg, { isGhost: true, filterActive: false });
       }
       drawRoutesInRegion(state.gaBestRoutes, nodes, box, reg, { isGhost: false, filterActive: true });
 
-      if (state.gaBestCost < Infinity) {
-        const badgeStr = state.instance.benchmark
-          ? `LIVE GA: ${state.gaBestCost.toFixed(1)}  vs  OPTIMAL: ${state.instance.benchmark.cost.toFixed(1)}`
-          : `LIVE GA (TRUCK + DRONE): ${state.gaBestCost.toFixed(1)}  •  TRUCK-ONLY: ${state.gaBestTruckOnlyCost.toFixed(1)}`;
-        drawCornerBadge(14, 12, badgeStr, '#38bdf8');
-      }
+      ctx.save();
+      ctx.font = '700 10px "JetBrains Mono", ui-monospace, monospace';
+      ctx.fillStyle = '#111111';
+      const label = state.instance.benchmark
+        ? `${state.instance.name} — OVERLAY (LIVE GA VS OPTIMAL)`
+        : `${state.instance.name} — LIVE TRUCK + DRONE GA`;
+      ctx.fillText(label, 14, 22);
+      ctx.restore();
     }
   }
 
@@ -967,7 +793,7 @@
     return { x: n1.x + (n2.x - n1.x) * legRatio, y: n1.y + (n2.y - n1.y) * legRatio };
   }
 
-  // --- Live Convergence Chart ---
+  // --- Razor-Thin Swiss Convergence Chart ---
   function drawConvergenceChart() {
     const rect = convCanvas.getBoundingClientRect();
     const w = rect.width;
@@ -976,9 +802,9 @@
 
     if (!state.instance) return;
     const padL = 52;
-    const padR = 18;
-    const padT = 18;
-    const padB = 26;
+    const padR = 16;
+    const padT = 16;
+    const padB = 24;
     const plotW = Math.max(40, w - padL - padR);
     const plotH = Math.max(40, h - padT - padB);
 
@@ -988,15 +814,14 @@
 
     if (hist.length === 0) {
       convCtx.save();
-      convCtx.fillStyle = '#64748b';
-      convCtx.font = '12px -apple-system, sans-serif';
+      convCtx.fillStyle = '#a3a3a3';
+      convCtx.font = '500 11px "JetBrains Mono", ui-monospace, monospace';
       convCtx.textAlign = 'center';
-      convCtx.fillText('Run the Live GA to watch Truck+Drone cost converge generation-by-generation...', w / 2, h / 2 + 4);
+      convCtx.fillText('AWAITING EVOLUTION...', w / 2, h / 2 + 4);
       convCtx.restore();
       return;
     }
 
-    // Y bounds
     let minVal = Infinity;
     let maxVal = -Infinity;
     hist.forEach(pt => {
@@ -1008,22 +833,23 @@
       maxVal = Math.max(maxVal, benchCost);
     }
     const span = Math.max(1, maxVal - minVal);
-    const yMin = Math.max(0, minVal - span * 0.12);
+    const yMin = Math.max(0, minVal - span * 0.14);
     const yMax = maxVal + span * 0.1;
 
     const toX = (gen) => padL + ((gen - 1) / Math.max(1, maxGen - 1)) * plotW;
     const toY = (val) => padT + plotH - ((val - yMin) / Math.max(1e-6, yMax - yMin)) * plotH;
 
-    // Gridlines + Y-axis labels
+    // Crisp hairline grid + axis ticks
     convCtx.save();
-    convCtx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
-    convCtx.fillStyle = '#94a3b8';
-    convCtx.font = '10px ui-monospace, monospace';
+    convCtx.strokeStyle = '#f0f0f0';
+    convCtx.lineWidth = 1;
+    convCtx.fillStyle = '#737373';
+    convCtx.font = '500 9.5px "JetBrains Mono", ui-monospace, monospace';
     convCtx.textAlign = 'right';
-    const ySteps = 4;
+    const ySteps = 3;
     for (let i = 0; i <= ySteps; i++) {
       const val = yMin + (i / ySteps) * (yMax - yMin);
-      const y = toY(val);
+      const y = Math.round(toY(val)) + 0.5;
       convCtx.beginPath();
       convCtx.moveTo(padL, y);
       convCtx.lineTo(padL + plotW, y);
@@ -1031,55 +857,19 @@
       convCtx.fillText(val.toFixed(val < 100 ? 1 : 0), padL - 7, y + 3);
     }
 
-    // X-axis generation labels
     convCtx.textAlign = 'center';
     const xTicks = [1, Math.round(maxGen * 0.25), Math.round(maxGen * 0.5), Math.round(maxGen * 0.75), maxGen];
     xTicks.forEach(g => {
       const x = toX(g);
-      convCtx.fillText(`G${g}`, x, h - 8);
+      convCtx.fillText(`${g}`, x, h - 7);
     });
-    convCtx.restore();
-
-    // Shaded area:
-    //   Small mode -> shade gap between GA VRPMV curve and Optimal Benchmark line
-    //   Large mode -> shade savings between Truck-Only curve and GA VRPMV curve
-    convCtx.save();
-    if (benchCost !== null) {
-      const benchY = toY(benchCost);
-      convCtx.beginPath();
-      hist.forEach((pt, idx) => {
-        const x = toX(pt.gen);
-        const y = toY(pt.vrpmv);
-        if (idx === 0) convCtx.moveTo(x, y);
-        else convCtx.lineTo(x, y);
-      });
-      convCtx.lineTo(toX(hist[hist.length - 1].gen), benchY);
-      convCtx.lineTo(toX(hist[0].gen), benchY);
-      convCtx.closePath();
-      convCtx.fillStyle = 'rgba(56, 189, 248, 0.12)';
-      convCtx.fill();
-    } else {
-      convCtx.beginPath();
-      hist.forEach((pt, idx) => {
-        const x = toX(pt.gen);
-        const y = toY(pt.truckOnly);
-        if (idx === 0) convCtx.moveTo(x, y);
-        else convCtx.lineTo(x, y);
-      });
-      for (let i = hist.length - 1; i >= 0; i--) {
-        convCtx.lineTo(toX(hist[i].gen), toY(hist[i].vrpmv));
-      }
-      convCtx.closePath();
-      convCtx.fillStyle = 'rgba(16, 185, 129, 0.14)';
-      convCtx.fill();
-    }
     convCtx.restore();
 
     // Pure-Truck dashed reference curve
     convCtx.save();
-    convCtx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
-    convCtx.lineWidth = 1.5;
-    convCtx.setLineDash([4, 4]);
+    convCtx.strokeStyle = '#a3a3a3';
+    convCtx.lineWidth = 1.2;
+    convCtx.setLineDash([3, 3]);
     convCtx.beginPath();
     hist.forEach((pt, idx) => {
       const x = toX(pt.gen);
@@ -1090,43 +880,30 @@
     convCtx.stroke();
     convCtx.restore();
 
-    // Optimal Benchmark Horizontal Dashed Line (Small Mode)
+    // Optimal Benchmark dashed International Orange line (Small Mode)
     if (benchCost !== null) {
-      const by = toY(benchCost);
+      const by = Math.round(toY(benchCost)) + 0.5;
       convCtx.save();
-      convCtx.strokeStyle = '#34d399';
-      convCtx.lineWidth = 2;
-      convCtx.setLineDash([7, 5]);
+      convCtx.strokeStyle = DRONE_ACCENT;
+      convCtx.lineWidth = 1.4;
+      convCtx.setLineDash([5, 4]);
       convCtx.beginPath();
       convCtx.moveTo(padL, by);
       convCtx.lineTo(padL + plotW, by);
       convCtx.stroke();
 
-      // Inline label pill
-      const lbl = `Optimal: ${benchCost.toFixed(1)}`;
-      convCtx.font = 'bold 10px ui-monospace, monospace';
-      const lw = convCtx.measureText(lbl).width + 10;
-      const ly = Math.max(padT + 2, by - 19);
       convCtx.setLineDash([]);
-      convCtx.fillStyle = 'rgba(6, 78, 59, 0.9)';
-      convCtx.strokeStyle = 'rgba(52, 211, 153, 0.7)';
-      convCtx.lineWidth = 1;
-      convCtx.beginPath();
-      convCtx.roundRect(padL + plotW - lw - 4, ly, lw, 16, 4);
-      convCtx.fill();
-      convCtx.stroke();
-      convCtx.fillStyle = '#a7f3d0';
-      convCtx.textAlign = 'left';
-      convCtx.fillText(lbl, padL + plotW - lw + 1, ly + 11.5);
+      convCtx.font = '700 9.5px "JetBrains Mono", ui-monospace, monospace';
+      convCtx.fillStyle = DRONE_ACCENT;
+      convCtx.textAlign = 'right';
+      convCtx.fillText(`OPTIMAL ${benchCost.toFixed(1)}`, padL + plotW - 4, Math.max(padT + 10, by - 5));
       convCtx.restore();
     }
 
-    // Live GA VRPMV Curve (Glowing Cyan)
+    // Live GA Curve (Stark Black)
     convCtx.save();
-    convCtx.strokeStyle = '#38bdf8';
-    convCtx.lineWidth = 2.5;
-    convCtx.shadowColor = 'rgba(56, 189, 248, 0.6)';
-    convCtx.shadowBlur = 8;
+    convCtx.strokeStyle = '#111111';
+    convCtx.lineWidth = 1.9;
     convCtx.beginPath();
     hist.forEach((pt, idx) => {
       const x = toX(pt.gen);
@@ -1136,23 +913,17 @@
     });
     convCtx.stroke();
 
-    // Endpoint dot & live value label
     const lastPt = hist[hist.length - 1];
-    const lx = toX(lastPt.gen);
-    const ly = toY(lastPt.vrpmv);
-    convCtx.fillStyle = '#fff';
-    convCtx.beginPath();
-    convCtx.arc(lx, ly, 4, 0, Math.PI * 2);
-    convCtx.fill();
+    convCtx.fillStyle = '#111111';
+    convCtx.fillRect(toX(lastPt.gen) - 2.5, toY(lastPt.vrpmv) - 2.5, 5, 5);
     convCtx.restore();
   }
 
   // --- Animation Loop ---
   function startAnimation() {
     state.isAnimating = true;
-    playBtn.innerHTML = '<svg width="13" height="13" fill="currentColor" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg> Pause';
+    playBtn.textContent = 'PAUSE';
     let lastTime = performance.now();
-
     function loop(now) {
       const dt = (now - lastTime) / 1000;
       lastTime = now;
@@ -1170,7 +941,7 @@
 
   function pauseAnimation() {
     state.isAnimating = false;
-    playBtn.innerHTML = '<svg width="13" height="13" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg> Play';
+    playBtn.textContent = 'PLAY';
     if (state.animRafId) cancelAnimationFrame(state.animRafId);
   }
 
@@ -1182,11 +953,11 @@
     drawCanvas();
   }
 
-  // --- Data-Driven Gantt Timeline ---
+  // --- Optional Collapsed Gantt Schedule ---
   function renderTimelineGantt() {
     timelineContainer.innerHTML = '';
     if (!state.gaBestRoutes || state.gaBestRoutes.length === 0) {
-      timelineContainer.innerHTML = '<div style="font-size: 0.76rem; color: var(--text-muted); padding: 0.3rem 0;">Run the Live GA to inspect synchronized truck &amp; drone schedules.</div>';
+      timelineContainer.innerHTML = '<div style="font-family:var(--font-mono);font-size:0.7rem;color:#737373;">RUN GA TO GENERATE SCHEDULE</div>';
       return;
     }
 
@@ -1200,30 +971,30 @@
       const heavyPct = Math.min(100, Math.max(6, (sched.heavyFinishTime / maxMakespan) * 100));
       const sortieHtml = sched.sorties.map(s => {
         const leftPct = Math.min(95, (s.departTime / maxMakespan) * 100);
-        const widthPct = Math.min(100 - leftPct, Math.max(4, (s.duration / maxMakespan) * 100));
+        const widthPct = Math.min(100 - leftPct, Math.max(3.5, (s.duration / maxMakespan) * 100));
         let waitHtml = '';
         if (s.syncWait > 0.5) {
           const wLeft = Math.min(97, (s.rejoinTruckTime / maxMakespan) * 100);
           const wWidth = Math.min(100 - wLeft, Math.max(2.5, (s.syncWait / maxMakespan) * 100));
           waitHtml = `
-            <div class="bar-segment bar-sync-wait" style="left: ${wLeft.toFixed(1)}%; width: ${wWidth.toFixed(1)}%" title="Truck Sync Wait: ${s.syncWait.toFixed(1)} at C${s.rejoin}">
-              ${wWidth >= 8 ? `Wait ${s.syncWait.toFixed(0)}` : ''}
+            <div class="bar-segment bar-sync-wait" style="left:${wLeft.toFixed(1)}%;width:${wWidth.toFixed(1)}%" title="Sync Wait: ${s.syncWait.toFixed(1)}">
+              ${wWidth >= 8 ? `W ${s.syncWait.toFixed(0)}` : ''}
             </div>
           `;
         }
         return `
-          <div class="bar-segment bar-light" style="left: ${leftPct.toFixed(1)}%; width: ${widthPct.toFixed(1)}%" title="Drone Sortie: C${s.depart} → [${s.customers.join(', ')}] → C${s.rejoin} (${s.dist.toFixed(1)} mi)">
-            ${widthPct >= 14 ? `🚁 (${s.customers.join(',')})` : '🚁'}
+          <div class="bar-segment bar-light" style="left:${leftPct.toFixed(1)}%;width:${widthPct.toFixed(1)}%" title="Drone: ${s.depart}→[${s.customers.join(',')}]→${s.rejoin}">
+            ${widthPct >= 11 ? `D(${s.customers.join(',')})` : 'D'}
           </div>
           ${waitHtml}
         `;
       }).join('');
 
       track.innerHTML = `
-        <div class="track-label">Vehicle ${sched.vehicleId}</div>
+        <div class="track-label">TRUCK ${sched.vehicleId}</div>
         <div class="track-bars">
-          <div class="bar-segment bar-heavy" style="left: 0%; width: ${heavyPct.toFixed(1)}%" title="Heavy Truck: ${sched.heavyDist.toFixed(1)} mi">
-            🚚 Truck (${sched.heavyDist.toFixed(0)} mi)
+          <div class="bar-segment bar-heavy" style="left:0%;width:${heavyPct.toFixed(1)}%">
+            TRUCK (${sched.heavyDist.toFixed(0)})
           </div>
           ${sortieHtml}
         </div>
@@ -1232,7 +1003,7 @@
     });
   }
 
-  // --- Live Two-Stage Genetic Algorithm Engine (Stage 1 Routing + Stage 2 Exact Drone DP) ---
+  // --- Live Two-Stage GA Engine ---
   function runLiveGA() {
     if (!state.instance) return;
     stopLiveGA();
@@ -1240,8 +1011,8 @@
     state.gaRunning = true;
     const runToken = ++state.gaRunToken;
     runLiveGABtn.disabled = true;
-    runLiveGABtn.textContent = 'Evolving...';
-    stopGABtn.style.display = 'inline-flex';
+    runLiveGABtn.textContent = 'RUNNING...';
+    stopGABtn.style.display = 'inline-block';
 
     const inst = state.instance;
     const dm = state.distMatrix;
@@ -1267,9 +1038,7 @@
     state.gaHistory = [];
     state.gaStartTime = performance.now();
     state.gaElapsedMs = 0;
-    genBadge.textContent = `Gen 0 / ${maxGen}`;
 
-    // Initialize Random Permutation Population
     let pop = Array.from({ length: popSize }, () => {
       const arr = Array.from({ length: numCustomers }, (_, i) => i + 1);
       for (let i = arr.length - 1; i > 0; i--) {
@@ -1340,9 +1109,7 @@
 
     function evaluateIndividual(ind, apply2Opt) {
       let subroutes = splitPermutation(ind);
-      if (apply2Opt) {
-        subroutes = subroutes.map(twoOptSubroute);
-      }
+      if (apply2Opt) subroutes = subroutes.map(twoOptSubroute);
 
       let vrpmvCost = 0;
       let truckOnlyCost = 0;
@@ -1351,17 +1118,11 @@
         const res = optimizeDroneSortiesDP(subroutes[i], inst, dm);
         vrpmvCost += res.cost;
         truckOnlyCost += res.truckOnlyCost;
-        routes.push({
-          vehicleId: i + 1,
-          heavy: res.heavy,
-          light: res.light
-        });
+        routes.push({ vehicleId: i + 1, heavy: res.heavy, light: res.light });
       }
-      const flatInd = apply2Opt ? subroutes.flat() : ind;
-      return { cost: vrpmvCost, truckOnlyCost, routes, ind: flatInd };
+      return { cost: vrpmvCost, truckOnlyCost, routes, ind: apply2Opt ? subroutes.flat() : ind };
     }
 
-    // Fast VRPMV-aware local polish for elite on small/medium instances
     function polishEliteVRPMV(bestEval) {
       let cur = bestEval;
       const n = cur.ind.length;
@@ -1372,19 +1133,15 @@
         const j = Math.floor(Math.random() * n);
         if (i === j) continue;
         if (t % 2 === 0) {
-          // Segment reversal
           const a = Math.min(i, j), b = Math.max(i, j);
           const slice = cand.slice(a, b + 1).reverse();
           cand.splice(a, slice.length, ...slice);
         } else {
-          // Single-node relocate
           const [node] = cand.splice(i, 1);
           cand.splice(j, 0, node);
         }
         const ev = evaluateIndividual(cand, false);
-        if (ev.cost < cur.cost - 1e-5) {
-          cur = ev;
-        }
+        if (ev.cost < cur.cost - 1e-5) cur = ev;
       }
       return cur;
     }
@@ -1410,9 +1167,7 @@
         for (let i = 0; i < len; i++) {
           if (c[i] === null) {
             let val = p[i];
-            while (present.has(val)) {
-              val = p[pos.get(val)];
-            }
+            while (present.has(val)) val = p[pos.get(val)];
             c[i] = val;
             present.add(val);
             pos.set(val, i);
@@ -1437,18 +1192,12 @@
     function step() {
       if (runToken !== state.gaRunToken || !state.gaRunning) return;
 
-      // Evaluate population
-      // On large instances (>35 customers), apply selective memetic 2-opt to keep 60 FPS smooth
       const evaluated = pop.map((ind, idx) => {
         const do2Opt = use2Opt && (!isLarge || idx < Math.max(8, Math.floor(popSize * 0.25)));
         return evaluateIndividual(ind, do2Opt);
       });
       evaluated.sort((a, b) => a.cost - b.cost);
-
-      // Polish top elite directly on exact VRPMV objective
-      if (use2Opt) {
-        evaluated[0] = polishEliteVRPMV(evaluated[0]);
-      }
+      if (use2Opt) evaluated[0] = polishEliteVRPMV(evaluated[0]);
 
       const best = evaluated[0];
       let improved = false;
@@ -1468,15 +1217,13 @@
         truckOnly: state.gaBestTruckOnlyCost
       });
 
-      genBadge.textContent = `Gen ${state.gaGeneration} / ${maxGen}`;
-      updateScoreboard(state.gaGeneration >= maxGen);
+      updateReadout(state.gaGeneration >= maxGen);
       drawConvergenceChart();
       if (improved || state.gaGeneration === 1) {
-        renderVehicleCheckboxes();
+        renderVehicleChips();
         drawCanvas();
       }
 
-      // Reproduce next generation
       const nextPop = [best.ind.slice()];
       const topCount = Math.max(2, Math.floor(popSize * 0.12));
       for (let i = 1; i < topCount && i < evaluated.length; i++) {
@@ -1501,11 +1248,11 @@
         state.gaRafId = null;
         state.gaRunning = false;
         runLiveGABtn.disabled = false;
-        runLiveGABtn.innerHTML = RUN_GA_BTN_HTML;
+        runLiveGABtn.textContent = 'RUN GA';
         stopGABtn.style.display = 'none';
-        updateScoreboard(true);
+        updateReadout(true);
         renderTimelineGantt();
-        renderVehicleCheckboxes();
+        renderVehicleChips();
         drawCanvas();
       }
     }
@@ -1520,8 +1267,23 @@
   runLiveGABtn.addEventListener('click', runLiveGA);
   stopGABtn.addEventListener('click', () => {
     stopLiveGA();
-    updateScoreboard(true);
+    updateReadout(true);
     renderTimelineGantt();
+  });
+
+  toggleParamsBtn.addEventListener('click', () => {
+    const open = paramsDrawer.style.display !== 'none';
+    paramsDrawer.style.display = open ? 'none' : 'block';
+    toggleParamsBtn.setAttribute('aria-expanded', String(!open));
+    toggleParamsBtn.textContent = open ? 'PARAMS ▾' : 'PARAMS ▴';
+  });
+
+  toggleScheduleBtn.addEventListener('click', () => {
+    const open = scheduleBody.style.display !== 'none';
+    scheduleBody.style.display = open ? 'none' : 'block';
+    toggleScheduleBtn.setAttribute('aria-expanded', String(!open));
+    scheduleArrow.textContent = open ? '▾' : '▴';
+    if (!open) renderTimelineGantt();
   });
 
   viewSplitBtn.addEventListener('click', () => {
@@ -1529,7 +1291,6 @@
     viewSplitBtn.classList.add('active');
     viewOverlayBtn.classList.remove('active');
     ghostLegendItem.style.display = 'none';
-    canvasTitleText.textContent = `${state.instance.name} — Side-by-Side: Live GA vs Optimal Benchmark`;
     drawCanvas();
   });
 
@@ -1537,8 +1298,7 @@
     state.viewMode = 'overlay';
     viewOverlayBtn.classList.add('active');
     viewSplitBtn.classList.remove('active');
-    ghostLegendItem.style.display = 'flex';
-    canvasTitleText.textContent = `${state.instance.name} — Overlay Diff: Live GA over Optimal Benchmark`;
+    ghostLegendItem.style.display = 'inline-flex';
     drawCanvas();
   });
 
@@ -1557,16 +1317,6 @@
 
   animSpeedSelect.addEventListener('change', (e) => {
     state.animSpeed = parseFloat(e.target.value) || 2;
-  });
-
-  selectAllVehiclesBtn.addEventListener('click', () => {
-    if (state.activeVehicles.size === state.gaBestRoutes.length) {
-      state.activeVehicles.clear();
-    } else {
-      state.gaBestRoutes.forEach(r => state.activeVehicles.add(r.vehicleId));
-    }
-    renderVehicleCheckboxes();
-    drawCanvas();
   });
 
   openAboutBtn.addEventListener('click', () => { aboutModal.style.display = 'flex'; });
@@ -1618,23 +1368,17 @@
 
       if (found) {
         const isDepot = found.key === 'deport';
-        const cid = isDepot ? 'DEPOT (0)' : `Customer ${found.key.replace('customer_', '')}`;
-        nodeTooltip.innerHTML = `
-          <strong>${cid}</strong><br>
-          Coords: (${found.node.coordinates.x}, ${found.node.coordinates.y})<br>
-          Demand: ${found.node.demand} | Service: ${found.node.service_time}
-        `;
+        const cid = isDepot ? 'DEPOT (0)' : `C${found.key.replace('customer_', '')}`;
+        nodeTooltip.innerHTML = `<strong>${cid}</strong> (${found.node.coordinates.x}, ${found.node.coordinates.y})<br>DEMAND ${found.node.demand} · SVC ${found.node.service_time}`;
         nodeTooltip.style.display = 'block';
 
-        const cardRect = canvas.parentElement.getBoundingClientRect();
-        const tipW = nodeTooltip.offsetWidth || 160;
-        const tipH = nodeTooltip.offsetHeight || 60;
+        const frameRect = canvas.parentElement.getBoundingClientRect();
+        const tipW = nodeTooltip.offsetWidth || 150;
+        const tipH = nodeTooltip.offsetHeight || 44;
         const rawLeft = canvas.offsetLeft + found.px + 12;
         const rawTop = canvas.offsetTop + found.py - 10;
-        const clampedLeft = Math.min(Math.max(8, rawLeft), Math.max(8, cardRect.width - tipW - 8));
-        const clampedTop = Math.min(Math.max(canvas.offsetTop + 8, rawTop), Math.max(8, cardRect.height - tipH - 8));
-        nodeTooltip.style.left = `${clampedLeft}px`;
-        nodeTooltip.style.top = `${clampedTop}px`;
+        nodeTooltip.style.left = `${Math.min(Math.max(8, rawLeft), Math.max(8, frameRect.width - tipW - 8))}px`;
+        nodeTooltip.style.top = `${Math.min(Math.max(8, rawTop), Math.max(8, frameRect.height - tipH - 44))}px`;
       } else {
         nodeTooltip.style.display = 'none';
       }
@@ -1649,7 +1393,7 @@
 
   window.addEventListener('resize', resizeAllCanvases);
 
-  // Initial Load — Auto-run Small Validation (P-n10-k2)
+  // Initial Load
   window.addEventListener('DOMContentLoaded', () => {
     resizeAllCanvases();
     setTrack('small', true);
