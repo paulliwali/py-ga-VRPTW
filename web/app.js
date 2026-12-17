@@ -258,78 +258,214 @@
     return { heavy, light: sorties, cost: totalCost, truckOnlyCost, heavyDist, lightDist, wait };
   }
 
-  // --- Schedule Computation (for optional Gantt) ---
-  function computeRouteSchedule(routeObj) {
+  // --- Synchronized Schedule & Animation Timeline Simulator ---
+  function getAnimServiceScale() {
+    if (!state.instance || !state.distMatrix) return 1.0;
     const nodes = state.instance.nodes;
     const dm = state.distMatrix;
-    const heavyArrival = {};
-    const heavyDeparture = {};
+    let sumDist = 0;
+    let sumSvc = 0;
+    let count = 0;
+    for (let i = 1; i < dm.length; i++) {
+      sumDist += dm[0][i];
+      sumSvc += (nodes[`customer_${i}`]?.service_time || 0);
+      count++;
+    }
+    if (count === 0) return 1.0;
+    const avgDist = sumDist / count;
+    const avgHeavySvc = (sumSvc / count) * HEAVY_SVC;
+    if (avgHeavySvc <= 0) return 1.0;
+    return Math.min(1.0, (avgDist * 0.35) / avgHeavySvc);
+  }
+
+  function computeRouteSchedule(routeObj, svcScale = 1.0) {
+    const nodes = state.instance.nodes;
+    const dm = state.distMatrix;
+    const heavy = routeObj.heavy || [];
+    const lightList = routeObj.light || [];
+
+    // Group sorties by depart node
+    const departByNode = new Map();
+    lightList.forEach(l => {
+      if (!departByNode.has(l.depart)) departByNode.set(l.depart, []);
+      departByNode.get(l.depart).push(l);
+    });
+
+    const truckSegments = [];
+    const sorties = [];
+    const activeFlights = []; // launched sorties awaiting rejoin
+
     let heavyDist = 0;
+    let lightDist = 0;
     let t = 0;
     let last = 0;
 
-    (routeObj.heavy || []).forEach(cid => {
+    for (let idx = 0; idx < heavy.length; idx++) {
+      const cid = heavy[idx];
       const d = dm[last][cid];
       heavyDist += d;
+      if (d > 0) {
+        truckSegments.push({ t0: t, t1: t + d, from: last, to: cid, kind: 'move' });
+      }
       t += d;
-      heavyArrival[cid] = t;
-      t += (nodes[`customer_${cid}`]?.service_time || 0) * HEAVY_SVC;
-      heavyDeparture[cid] = t;
+      const truckArr = t;
+      const svcDur = (nodes[`customer_${cid}`]?.service_time || 0) * HEAVY_SVC * svcScale;
+      const tAfterSvc = truckArr + svcDur;
+
+      let tLeave = tAfterSvc;
+      let lastDockT = truckArr;
+
+      // Synchronize any active drone flights rejoining at cid
+      for (let fIdx = activeFlights.length - 1; fIdx >= 0; fIdx--) {
+        const f = activeFlights[fIdx];
+        if (f.rejoin !== cid) continue;
+        activeFlights.splice(fIdx, 1);
+
+        if (f.landT < truckArr) {
+          // Drone arrived early: waits at rejoin node until truck arrives
+          f.segments.push({ t0: f.landT, t1: truckArr, from: cid, to: cid, kind: 'wait' });
+          f.dockT = truckArr;
+          f.syncWait = 0;
+          f.rejoinTruckTime = truckArr;
+        } else if (f.landT <= tAfterSvc) {
+          // Drone lands during truck's service window at cid
+          f.dockT = f.landT;
+          f.syncWait = 0;
+          f.rejoinTruckTime = f.landT;
+        } else {
+          // Truck finished servicing early: truck waits at cid until drone lands
+          f.dockT = f.landT;
+          f.syncWait = f.landT - tAfterSvc;
+          f.rejoinTruckTime = tAfterSvc;
+          if (f.landT > tLeave) tLeave = f.landT;
+        }
+        if (f.dockT > lastDockT) lastDockT = f.dockT;
+      }
+
+      if (tLeave > truckArr) {
+        truckSegments.push({
+          t0: truckArr,
+          t1: tLeave,
+          from: cid,
+          to: cid,
+          kind: tLeave > tAfterSvc + 1e-6 ? 'wait' : 'service'
+        });
+      }
+
+      // Launch any drone sorties departing from cid (truck is physically at cid during [truckArr, tLeave])
+      const launches = departByNode.get(cid);
+      if (launches) {
+        for (const l of launches) {
+          const launchT = Math.max(truckArr, lastDockT);
+          let lt = launchT;
+          let prev = cid;
+          let sDist = 0;
+          const segs = [];
+          for (const dc of (l.customers || [])) {
+            const leg = dm[prev][dc];
+            sDist += leg;
+            const flyDur = leg / DRONE_SPEED;
+            if (flyDur > 0) segs.push({ t0: lt, t1: lt + flyDur, from: prev, to: dc, kind: 'move' });
+            lt += flyDur;
+            const dSvc = (nodes[`customer_${dc}`]?.service_time || 0) * svcScale;
+            if (dSvc > 0) {
+              segs.push({ t0: lt, t1: lt + dSvc, from: dc, to: dc, kind: 'service' });
+              lt += dSvc;
+            }
+            prev = dc;
+          }
+          const rejoinLeg = dm[prev][l.rejoin];
+          sDist += rejoinLeg;
+          const rejoinDur = rejoinLeg / DRONE_SPEED;
+          if (rejoinDur > 0) segs.push({ t0: lt, t1: lt + rejoinDur, from: prev, to: l.rejoin, kind: 'move' });
+          lt += rejoinDur;
+          lightDist += sDist;
+
+          const flight = {
+            depart: l.depart,
+            rejoin: l.rejoin,
+            customers: l.customers || [],
+            departTime: launchT,
+            launchT,
+            landT: lt,
+            finishTime: lt,
+            dockT: lt,
+            duration: Math.max(0, lt - launchT),
+            rejoinTruckTime: lt,
+            syncWait: 0,
+            dist: sDist,
+            segments: segs
+          };
+          sorties.push(flight);
+          activeFlights.push(flight);
+        }
+      }
+
+      t = tLeave;
       last = cid;
-    });
+    }
+
+    // Final truck leg back to Depot (0) — drone is docked onboard
     const retDist = dm[last][0];
     heavyDist += retDist;
-    const heavyFinishTime = t + retDist;
+    if (retDist > 0) {
+      truckSegments.push({ t0: t, t1: t + retDist, from: last, to: 0, kind: 'move' });
+    }
+    t += retDist;
+    const heavyFinishTime = t;
+    const maxFinish = Math.max(heavyFinishTime, ...sorties.map(s => s.dockT));
 
-    let lightDist = 0;
-    const sorties = [];
-    (routeObj.light || []).forEach(l => {
-      const departTime = heavyArrival[l.depart] ?? 0;
-      let lt = departTime;
-      let prev = l.depart;
-      let sDist = 0;
-      (l.customers || []).forEach(cid => {
-        const d = dm[prev][cid];
-        sDist += d;
-        lt += d / DRONE_SPEED + (nodes[`customer_${cid}`]?.service_time || 0);
-        prev = cid;
-      });
-      const rejoinLeg = dm[prev][l.rejoin];
-      sDist += rejoinLeg;
-      lt += rejoinLeg / DRONE_SPEED;
-      lightDist += sDist;
-
-      const truckDep = heavyDeparture[l.rejoin] ?? lt;
-      const syncWait = lt > truckDep ? (lt - truckDep) : 0;
-
-      sorties.push({
-        depart: l.depart,
-        rejoin: l.rejoin,
-        customers: l.customers || [],
-        departTime,
-        finishTime: lt,
-        duration: Math.max(0, lt - departTime),
-        rejoinTruckTime: truckDep,
-        syncWait,
-        dist: sDist
-      });
-    });
-
-    const maxFinish = Math.max(heavyFinishTime, ...sorties.map(s => s.finishTime));
     return {
       vehicleId: routeObj.vehicleId || routeObj.vehicle_id,
       heavyDist,
       lightDist,
       heavyFinishTime,
       maxFinish,
+      truckSegments,
       sorties
     };
   }
 
-  function computeSolutionMetrics(routes) {
+  function sampleSegmentsPosition(segments, simTime, nodes) {
+    if (!segments || segments.length === 0) {
+      const dep = nodes.deport?.coordinates;
+      return dep ? { x: dep.x, y: dep.y, kind: 'idle' } : null;
+    }
+    if (simTime <= segments[0].t0) {
+      const k = segments[0].from === 0 ? 'deport' : `customer_${segments[0].from}`;
+      const c = nodes[k]?.coordinates;
+      return c ? { x: c.x, y: c.y, kind: segments[0].kind } : null;
+    }
+    const lastSeg = segments[segments.length - 1];
+    if (simTime >= lastSeg.t1) {
+      const k = lastSeg.to === 0 ? 'deport' : `customer_${lastSeg.to}`;
+      const c = nodes[k]?.coordinates;
+      return c ? { x: c.x, y: c.y, kind: 'done' } : null;
+    }
+    for (let i = 0; i < segments.length; i++) {
+      const s = segments[i];
+      if (simTime >= s.t0 && simTime <= s.t1) {
+        const fromKey = s.from === 0 ? 'deport' : `customer_${s.from}`;
+        const toKey = s.to === 0 ? 'deport' : `customer_${s.to}`;
+        const n1 = nodes[fromKey]?.coordinates;
+        const n2 = nodes[toKey]?.coordinates;
+        if (!n1 || !n2) return null;
+        const dur = s.t1 - s.t0;
+        const ratio = dur > 1e-9 ? (simTime - s.t0) / dur : 1.0;
+        return {
+          x: n1.x + (n2.x - n1.x) * ratio,
+          y: n1.y + (n2.y - n1.y) * ratio,
+          kind: s.kind
+        };
+      }
+    }
+    return null;
+  }
+
+  function computeSolutionMetrics(routes, svcScale = 1.0) {
     let totalSorties = 0;
     const schedules = routes.map(r => {
-      const s = computeRouteSchedule(r);
+      const s = computeRouteSchedule(r, svcScale);
       totalSorties += s.sorties.length;
       return s;
     });
@@ -669,29 +805,67 @@
       }
     });
 
-    // Draw Animated Markers (crisp geometric squares/triangles — no emojis!)
-    if (routes && routes.length > 0 && state.animProgress > 0) {
-      routes.forEach((r, rIdx) => {
-        const vid = r.vehicleId || r.vehicle_id || (rIdx + 1);
+    // Draw Synchronized Animated Markers (truck + docked/deployed drone)
+    if (routes && routes.length > 0 && state.animProgress > 0 && options.schedules && options.globalMakespan > 0) {
+      const simTime = state.animProgress * options.globalMakespan;
+      options.schedules.forEach((sched, rIdx) => {
+        const vid = sched.vehicleId || (rIdx + 1);
         if (filterActive && !state.activeVehicles.has(vid)) return;
-        const heavyPath = [0, ...(r.heavy || []), 0];
-        const posH = interpolatePathPosition(heavyPath, state.animProgress, nodes);
+
+        // Find if this vehicle's drone is currently airborne / awaiting docking
+        let deployedFlight = null;
+        for (let i = 0; i < sched.sorties.length; i++) {
+          const fl = sched.sorties[i];
+          if (simTime > fl.launchT && simTime < fl.dockT) {
+            deployedFlight = fl;
+            break;
+          }
+        }
+
+        const posH = sampleSegmentsPosition(sched.truckSegments, simTime, nodes);
         if (posH) {
           const { px, py } = projectIntoRegion(posH.x, posH.y, box, region);
+          const truckFill = multiTruck ? TRUCK_INKS[(vid - 1) % TRUCK_INKS.length] : '#111111';
           ctx.save();
-          ctx.fillStyle = '#111111';
+          if (posH.kind === 'wait') {
+            // Subtle sync-hold ring when truck is waiting at rendezvous for drone
+            ctx.strokeStyle = DRONE_ACCENT;
+            ctx.lineWidth = 1.4;
+            ctx.setLineDash([2, 2]);
+            ctx.beginPath();
+            ctx.arc(px, py, 10, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+          ctx.fillStyle = truckFill;
           ctx.strokeStyle = '#ffffff';
           ctx.lineWidth = 1.5;
-          ctx.fillRect(px - 5, py - 5, 10, 10);
-          ctx.strokeRect(px - 5, py - 5, 10, 10);
+          ctx.fillRect(px - 5.5, py - 5.5, 11, 11);
+          ctx.strokeRect(px - 5.5, py - 5.5, 11, 11);
+
+          // If this vehicle carries a drone and it is currently docked onboard, show orange core inside truck
+          if (sched.sorties.length > 0 && !deployedFlight) {
+            ctx.fillStyle = DRONE_ACCENT;
+            ctx.fillRect(px - 2.2, py - 2.2, 4.4, 4.4);
+          }
           ctx.restore();
         }
-        (r.light || []).forEach(l => {
-          const lPath = [l.depart, ...(l.customers || []), l.rejoin];
-          const posL = interpolatePathPosition(lPath, state.animProgress, nodes);
+
+        if (deployedFlight) {
+          const posL = sampleSegmentsPosition(deployedFlight.segments, simTime, nodes);
           if (posL) {
             const { px, py } = projectIntoRegion(posL.x, posL.y, box, region);
             ctx.save();
+            if (posL.kind === 'wait') {
+              // Subtle hover ring when drone arrived early and waits at rendezvous for truck
+              ctx.strokeStyle = DRONE_ACCENT;
+              ctx.lineWidth = 1.2;
+              ctx.setLineDash([2, 2]);
+              ctx.beginPath();
+              ctx.arc(px, py, 8.5, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.setLineDash([]);
+            }
             ctx.fillStyle = DRONE_ACCENT;
             ctx.strokeStyle = '#ffffff';
             ctx.lineWidth = 1.5;
@@ -701,7 +875,7 @@
             ctx.stroke();
             ctx.restore();
           }
-        });
+        }
       });
     }
 
@@ -738,11 +912,32 @@
     ctx.restore();
 
     const regions = getActiveRegions(w, h);
+    const svcScale = state.animProgress > 0 ? getAnimServiceScale() : 1.0;
+
     if (regions.length === 2) {
       const [leftReg, rightReg] = regions;
+      const gaScheds = state.animProgress > 0 ? computeSolutionMetrics(state.gaBestRoutes, svcScale).schedules : null;
+      const benchScheds = state.animProgress > 0 ? computeSolutionMetrics(state.instance.benchmark.routes, svcScale).schedules : null;
+      const globalMakespan = state.animProgress > 0
+        ? Math.max(
+            1e-6,
+            ...(gaScheds || []).map(s => s.maxFinish),
+            ...(benchScheds || []).map(s => s.maxFinish)
+          )
+        : 0;
 
-      drawRoutesInRegion(state.gaBestRoutes, nodes, box, leftReg, { isGhost: false, filterActive: true });
-      drawRoutesInRegion(state.instance.benchmark.routes, nodes, box, rightReg, { isGhost: false, filterActive: false });
+      drawRoutesInRegion(state.gaBestRoutes, nodes, box, leftReg, {
+        isGhost: false,
+        filterActive: true,
+        schedules: gaScheds,
+        globalMakespan
+      });
+      drawRoutesInRegion(state.instance.benchmark.routes, nodes, box, rightReg, {
+        isGhost: false,
+        filterActive: false,
+        schedules: benchScheds,
+        globalMakespan
+      });
 
       // Crisp 1px vertical split hairline
       ctx.save();
@@ -762,10 +957,20 @@
       ctx.restore();
     } else {
       const reg = regions[0];
+      const gaScheds = state.animProgress > 0 ? computeSolutionMetrics(state.gaBestRoutes, svcScale).schedules : null;
+      const globalMakespan = state.animProgress > 0
+        ? Math.max(1e-6, ...(gaScheds || []).map(s => s.maxFinish))
+        : 0;
+
       if (state.instance.benchmark && state.viewMode === 'overlay') {
         drawRoutesInRegion(state.instance.benchmark.routes, nodes, box, reg, { isGhost: true, filterActive: false });
       }
-      drawRoutesInRegion(state.gaBestRoutes, nodes, box, reg, { isGhost: false, filterActive: true });
+      drawRoutesInRegion(state.gaBestRoutes, nodes, box, reg, {
+        isGhost: false,
+        filterActive: true,
+        schedules: gaScheds,
+        globalMakespan
+      });
 
       ctx.save();
       ctx.font = '700 10px "JetBrains Mono", ui-monospace, monospace';
@@ -776,21 +981,6 @@
       ctx.fillText(label, 14, 22);
       ctx.restore();
     }
-  }
-
-  function interpolatePathPosition(nodeIds, t, nodes) {
-    if (nodeIds.length < 2) return null;
-    const totalLegs = nodeIds.length - 1;
-    const currT = t * totalLegs;
-    const legIdx = Math.min(Math.floor(currT), totalLegs - 1);
-    const legRatio = currT - legIdx;
-
-    const fromKey = nodeIds[legIdx] === 0 ? 'deport' : `customer_${nodeIds[legIdx]}`;
-    const toKey = nodeIds[legIdx + 1] === 0 ? 'deport' : `customer_${nodeIds[legIdx + 1]}`;
-    const n1 = nodes[fromKey]?.coordinates;
-    const n2 = nodes[toKey]?.coordinates;
-    if (!n1 || !n2) return null;
-    return { x: n1.x + (n2.x - n1.x) * legRatio, y: n1.y + (n2.y - n1.y) * legRatio };
   }
 
   // --- Razor-Thin Swiss Convergence Chart ---
